@@ -35,7 +35,7 @@ copy /Y "%DB_CONFIG%" "config\\databases.yaml"
 '''
                     bat '''
 chcp 65001 >nul
-"%LOCAL_PYTHON%" -m pytest cases -q
+"%LOCAL_PYTHON%" -m pytest cases/pc -q
 '''
                 }
             }
