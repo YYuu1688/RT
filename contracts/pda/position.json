@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "module": "pda",
+  "interfaces": {
+    "pda.position.list": {
+      "name": "查询库位列表",
+      "method": "POST",
+      "base_url_env": "pda.base_url",
+      "path": "/app/unified/forwarding/hdOffQryPositionList",
+      "query": {
+        "signature": { "$regex": "^[0-9a-f]{32}$" },
+        "idempotent": { "$regex": "^[0-9a-f]{32}$" }
+      },
+      "body": {
+        "appVersionNo": "7.9.11",
+        "data": { "storeNo": "1001" },
+        "deviceId": "25073M00F8",
+        "ipAddr": { "$type": "string" },
+        "osType": 1,
+        "osVersionNo": "10",
+        "storeId": "1001",
+        "token": { "$regex": "^AUTO_[0-9a-f-]+$" },
+        "viewSize": "480x728",
+        "warehouseNo": "10"
+      },
+      "response": {
+        "code_field": "errorCode",
+        "success_codes": [0],
+        "success_flag": "success",
+        "data_path": "data.positionList"
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "module": "pc_login",
+  "interfaces": {
+    "pc.login": {
+      "name": "PC SSO 登录",
+      "method": "POST",
+      "base_url_env": "pc.login.base_url",
+      "path": "/openapi/ssoLogin",
+      "query": {},
+      "body": {
+        "userId": "10200",
+        "areaCode": "1",
+        "pwd": { "$type": "string" },
+        "type": 1
+      },
+      "response": {
+        "code_field": "code",
+        "success_codes": [200],
+        "data_path": "data"
+      }
+    }
+  }
+}

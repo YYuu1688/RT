@@ -1,0 +1,226 @@
+"""生鲜厂商报价系统 - 模块共享 fixture。
+
+鉴权、接口对象、数据库客户端等通用 fixture 继承自 ``cases/conftest.py``；
+这里只放本模块的测试数据构造和写库清理。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fixtures.api_helpers import is_enabled
+from fixtures.quote_assertions import QuoteAssert
+from fixtures.quote_db_helpers import fetch_whitelist_rows_by_items
+from interface.pc.fresh_produce_supplier_quotation.whitelist_interface import (
+    WhitelistInterface,
+)
+
+IMPORT_FILE = Path("data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx")
+
+# 删除、流程用例共用的目标数据：华东（area_id=1）+ 3505095
+WHITELIST_TARGET_AREA_ID = "1"
+WHITELIST_TARGET_ITEM_NO = "3505095"
+WHITELIST_SINGLE_IMPORT_FILE = Path(
+    "data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx"
+)
+
+# 取值来自 whitelist_import.xlsx 的预览结果，结构对齐
+# contracts/pc/fresh_produce_supplier_quotation.json 的
+# pc.quote.whitelist.import_confirm。单接口用例不调用 importPreview，
+# 因此这里写显式入参。
+IMPORT_CONFIRM_PAYLOAD: list[dict[str, Any]] = [
+    {
+        "lineNo": 2,
+        "areaId": "2",
+        "areaName": "华北",
+        "itemNo": "141285",
+        "verStatus": 1,
+        "verResult": "通过, 待导入",
+    },
+    {
+        "lineNo": 3,
+        "areaId": "2",
+        "areaName": "华北",
+        "itemNo": "1923803",
+        "verStatus": 1,
+        "verResult": "通过, 待导入",
+    },
+    {
+        "lineNo": 4,
+        "areaId": "2",
+        "areaName": "华北",
+        "itemNo": "12780",
+        "verStatus": 1,
+        "verResult": "通过, 待导入",
+    },
+]
+
+
+def _query_active_whitelist_items(
+    interface: WhitelistInterface,
+    target: dict[str, str],
+) -> list[dict[str, Any]]:
+    """查询目标区域 + 货号的当前启用记录。"""
+    response = interface.query_list(
+        area_id=target["area_id"],
+        item_no=target["item_no"],
+        page_no=1,
+        page_size=100,
+    )
+    body = QuoteAssert.success(response)
+    return body["body"]["list"]
+
+
+def _ensure_whitelist_exists(
+    interface: WhitelistInterface,
+    target: dict[str, str],
+    import_file: Path,
+) -> None:
+    """缺失时通过导入补齐目标记录；造数不计入用例断言。"""
+    if _query_active_whitelist_items(interface, target):
+        return
+
+    preview_response = interface.import_preview(import_file)
+    preview_items = QuoteAssert.import_preview(preview_response, expected_total=1)
+    confirm_response = interface.import_confirm(preview_items)
+    QuoteAssert.success(confirm_response)
+
+
+@pytest.fixture
+def whitelist_import_file() -> Path:
+    """白名单导入前置文件。"""
+    return IMPORT_FILE
+
+
+@pytest.fixture
+def import_confirm_payload() -> list[dict[str, Any]]:
+    """importConfirm 显式入参；每个用例拿到独立副本。"""
+    return [dict(item) for item in IMPORT_CONFIRM_PAYLOAD]
+
+
+@pytest.fixture
+def import_confirm_enabled(project_config) -> None:
+    """写库开关未打开时跳过用例，避免普通回归误写库。"""
+    if not is_enabled(
+        project_config.get("write_api.import_confirm.enabled", False)
+    ):
+        pytest.skip("未启用 write_api.import_confirm.enabled，跳过写库用例")
+
+
+@pytest.fixture
+def whitelist_target() -> dict[str, str]:
+    """删除、流程用例共用的固定区域 + 货号。"""
+    return {
+        "area_id": WHITELIST_TARGET_AREA_ID,
+        "item_no": WHITELIST_TARGET_ITEM_NO,
+    }
+
+
+@pytest.fixture
+def whitelist_single_import_file() -> Path:
+    """单行导入文件，只含目标区域 + 货号。"""
+    return WHITELIST_SINGLE_IMPORT_FILE
+
+
+@pytest.fixture
+def whitelist_flow_enabled(project_config) -> None:
+    """写库流程默认关闭，避免普通回归误删、误写环境数据。"""
+    if not is_enabled(
+        project_config.get("write_api.whitelist_flow.enabled", False)
+    ):
+        pytest.skip("未启用 write_api.whitelist_flow.enabled，跳过流程用例")
+
+
+@pytest.fixture
+def flow_record_id(
+    whitelist_flow_enabled,
+    quote_whitelist_interface: WhitelistInterface,
+    whitelist_target: dict[str, str],
+    whitelist_single_import_file: Path,
+) -> int:
+    """流程第一步：确保起点有数据（没有就导入造数），并返回记录 id。"""
+    _ensure_whitelist_exists(
+        quote_whitelist_interface,
+        whitelist_target,
+        whitelist_single_import_file,
+    )
+    items = _query_active_whitelist_items(
+        quote_whitelist_interface,
+        whitelist_target,
+    )
+    assert items, (
+        f"流程起点造数失败：areaId={whitelist_target['area_id']}，"
+        f"itemNo={whitelist_target['item_no']}"
+    )
+    return items[0]["id"]
+
+
+@pytest.fixture
+def whitelist_delete_enabled(project_config) -> None:
+    """删除用例默认关闭，避免普通回归误删环境数据。"""
+    if not is_enabled(project_config.get("write_api.delete.enabled", False)):
+        pytest.skip("未启用 write_api.delete.enabled，跳过删除用例")
+
+
+@pytest.fixture
+def whitelist_delete_case(
+    whitelist_delete_enabled,
+    quote_whitelist_interface: WhitelistInterface,
+    whitelist_target: dict[str, str],
+    whitelist_single_import_file: Path,
+) -> int:
+    """删除单接口用例：前置确保有数据，结束后恢复为启用状态。"""
+    _ensure_whitelist_exists(
+        quote_whitelist_interface,
+        whitelist_target,
+        whitelist_single_import_file,
+    )
+    items = _query_active_whitelist_items(
+        quote_whitelist_interface,
+        whitelist_target,
+    )
+    assert items, (
+        f"删除用例前置失败：目标数据不存在，"
+        f"areaId={whitelist_target['area_id']}，"
+        f"itemNo={whitelist_target['item_no']}"
+    )
+
+    yield items[0]["id"]
+
+    # 删除是软删，用例结束后重新导入恢复，避免影响后续用例
+    _ensure_whitelist_exists(
+        quote_whitelist_interface,
+        whitelist_target,
+        whitelist_single_import_file,
+    )
+
+
+@pytest.fixture
+def import_confirm_existing_ids(
+    import_confirm_enabled,
+    module_db_client,
+    project_config,
+    import_confirm_payload: list[dict[str, Any]],
+) -> set[int]:
+    """记录导入前已存在的白名单 id，并在用例结束后删除本次新增行。"""
+    db = module_db_client("fresh_produce_supplier_quotation")
+    existing_ids = {
+        row["id"]
+        for row in fetch_whitelist_rows_by_items(db, import_confirm_payload)
+    }
+
+    yield existing_ids
+
+    if not is_enabled(
+        project_config.get("write_api.import_confirm.cleanup", True)
+    ):
+        return
+    for row in fetch_whitelist_rows_by_items(db, import_confirm_payload):
+        if row["id"] not in existing_ids:
+            db.execute(
+                "DELETE FROM non_win_item_whitelist WHERE id=%s",
+                (row["id"],),
+            )

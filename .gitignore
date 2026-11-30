@@ -1,0 +1,39 @@
+# macOS / IDE
+.DS_Store
+.idea/
+.vscode/
+.trae/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments / local cache
+.venv/
+.auth/
+.cache/
+
+# Local configuration and secrets
+config/config.yaml
+config/databases.yaml
+config/*.local.yaml
+
+# Build artifacts
+dist/
+build/
+
+# Test and report artifacts
+allure-results/
+allure-report/
+/logs/
+/srm-source-code/
+/allure-results-auth-matrix-incremental/
+/allure-results-auth-matrix/
+/allure-report-incremental/
+/allure-results/permission-matrix/
+/reports/
+/tools/

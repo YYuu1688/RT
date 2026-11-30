@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "module": "fresh_produce_supplier_quotation",
+  "interfaces": {
+    "pc.quote.whitelist.query_list": {
+      "name": "查询白名单列表",
+      "method": "POST",
+      "base_url_env": "pc.modules.fresh_produce_supplier_quotation.base_url",
+      "path": "/portal/quote/whitelist/queryList",
+      "query": {},
+      "body": {
+        "areaId": "1",
+        "pageNo": 1,
+        "pageSize": 100
+      },
+      "response": {
+        "code_field": "rsCode",
+        "success_codes": ["00000000"],
+        "success_msg": "Success",
+        "data_path": "body.list"
+      }
+    },
+    "pc.quote.whitelist.get_template": {
+      "name": "下载白名单模板",
+      "method": "GET",
+      "base_url_env": "pc.modules.fresh_produce_supplier_quotation.base_url",
+      "path": "/portal/quote/whitelist/getTemplate",
+      "query": {},
+      "body": {},
+      "response": {
+        "code_field": "rsCode",
+        "success_codes": ["00000000"],
+        "success_msg": "Success",
+        "data_path": "body"
+      }
+    },
+    "pc.quote.whitelist.import_preview": {
+      "name": "导入白名单预览",
+      "method": "POST",
+      "base_url_env": "pc.modules.fresh_produce_supplier_quotation.base_url",
+      "path": "/portal/quote/whitelist/importPreview",
+      "query": {},
+      "body_type": "multipart",
+      "file_field": "file",
+      "file_ext": ".xlsx",
+      "response": {
+        "code_field": "rsCode",
+        "success_codes": ["00000000"],
+        "success_msg": "Success",
+        "data_path": "body.list"
+      }
+    },
+    "pc.quote.whitelist.import_confirm": {
+      "name": "导入白名单确认",
+      "method": "POST",
+      "base_url_env": "pc.modules.fresh_produce_supplier_quotation.base_url",
+      "path": "/portal/quote/whitelist/importConfirm",
+      "query": {},
+      "body_type": "json_array",
+      "body": [
+        {
+          "lineNo": 2,
+          "areaId": "2",
+          "itemNo": "141285",
+          "verStatus": 1,
+          "verResult": "通过, 待导入"
+        }
+      ],
+      "response": {
+        "code_field": "rsCode",
+        "success_codes": ["00000000"],
+        "success_msg": "Success",
+        "data_path": "body"
+      }
+    },
+    "pc.quote.whitelist.query_by_item": {
+      "name": "按商品编码查询白名单",
+      "method": "POST",
+      "base_url_env": "pc.modules.fresh_produce_supplier_quotation.base_url",
+      "path": "/portal/quote/whitelist/queryList",
+      "query": {},
+      "body": {
+        "areaId": "1",
+        "itemNo": "4143235",
+        "pageNo": 1,
+        "pageSize": 100
+      },
+      "response": {
+        "code_field": "rsCode",
+        "success_codes": ["00000000"],
+        "success_msg": "Success",
+        "data_path": "body.list"
+      }
+    }
+  }
+}
