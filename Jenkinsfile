@@ -31,8 +31,9 @@ if not exist .venv\\Scripts\\python.exe (
     py -3 -m venv .venv
 )
 '''
-                bat '"%PYTHON%" -m pip install --upgrade pip'
-                bat '"%PYTHON%" -m pip install -r "%PROJECT_DIR%\\requirements.txt" -r "%PROJECT_DIR%\\requirements-dev.txt"'
+                // 加上国内镜像源和信任主机，解决 SSL 证书报错和下载慢的问题
+                bat '"%PYTHON%" -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple'
+                bat '"%PYTHON%" -m pip install -r "%PROJECT_DIR%\\requirements.txt" -r "%PROJECT_DIR%\\requirements-dev.txt" -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn'
             }
         }
 
