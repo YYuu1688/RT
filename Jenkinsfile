@@ -1,5 +1,5 @@
 pipeline {
-    // 锁定 Windows 节点
+    // 锁定 Windows 节点运行
     agent { label 'windows' }
 
     options {
@@ -12,6 +12,7 @@ pipeline {
         CONFIG_CREDENTIAL_ID = 'srm-api-test-config-beta'
         DB_CREDENTIAL_ID = 'srm-api-test-databases-beta'
         PYTHON = '.venv\\Scripts\\python.exe'
+        PROJECT_DIR = 'api-test'
         PYTHONIOENCODING = 'utf-8'
         PYTHONUTF8 = '1'
     }
@@ -31,7 +32,7 @@ if not exist .venv\\Scripts\\python.exe (
 )
 '''
                 bat '"%PYTHON%" -m pip install --upgrade pip'
-                bat '"%PYTHON%" -m pip install -r requirements.txt -r requirements-dev.txt'
+                bat '"%PYTHON%" -m pip install -r "%PROJECT_DIR%\\requirements.txt" -r "%PROJECT_DIR%\\requirements-dev.txt"'
             }
         }
 
@@ -41,16 +42,18 @@ if not exist .venv\\Scripts\\python.exe (
                     file(credentialsId: env.CONFIG_CREDENTIAL_ID, variable: 'APP_CONFIG'),
                     file(credentialsId: env.DB_CREDENTIAL_ID, variable: 'DB_CONFIG')
                 ]) {
-                    // 拷贝配置文件
+                    // 1. 拷贝配置文件到 api-test/config 目录
                     bat '''
-if not exist config mkdir config
-copy /Y "%APP_CONFIG%" "config\\config.yaml"
-copy /Y "%DB_CONFIG%" "config\\databases.yaml"
+if not exist "%PROJECT_DIR%\\config" mkdir "%PROJECT_DIR%\\config"
+copy /Y "%APP_CONFIG%" "%PROJECT_DIR%\\config\\config.yaml"
+copy /Y "%DB_CONFIG%" "%PROJECT_DIR%\\config\\databases.yaml"
 '''
-                    // 执行测试用例（去掉冗余参数，直接跑）
+                    // 2. 进入 api-test 目录并执行 pytest
+                    // 注意：这里使用了 cd /d 切换目录，确保能找到你的测试代码
                     bat '''
 chcp 65001 >nul
-"%PYTHON%" -m pytest cases -q
+cd /d "%PROJECT_DIR%"
+..\\.venv\\Scripts\\python.exe -m pytest -q
 '''
                 }
             }
@@ -59,13 +62,13 @@ chcp 65001 >nul
 
     post {
         always {
-            // 归档日志和测试报告
-            archiveArtifacts artifacts: 'logs/**/*.log, reports/**/*.html', allowEmptyArchive: true
+            // 归档日志和测试报告（如果有生成）
+            archiveArtifacts artifacts: "${env.PROJECT_DIR}/logs/**/*.log, ${env.PROJECT_DIR}/reports/**/*.html", allowEmptyArchive: true
             
-            // 清理敏感配置文件
+            // 构建结束后，清理工作区里含敏感信息的配置文件
             bat '''
-if exist "config\\config.yaml" del /F /Q "config\\config.yaml"
-if exist "config\\databases.yaml" del /F /Q "config\\databases.yaml"
+if exist "%PROJECT_DIR%\\config\\config.yaml" del /F /Q "%PROJECT_DIR%\\config\\config.yaml"
+if exist "%PROJECT_DIR%\\config\\databases.yaml" del /F /Q "%PROJECT_DIR%\\config\\databases.yaml"
 '''
         }
     }
