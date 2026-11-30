@@ -1,9 +1,29 @@
+// Jenkins 流水线：Windows 构建节点
+// 需要在 Jenkins Credentials 中创建两个 Secret File：
+//   srm-api-test-config-<env>     内容为 config/config.yaml
+//   srm-api-test-databases-<env>  内容为 config/databases.yaml
+// <env> 取 parameters.ENV，例如 beta / prod。
+
 pipeline {
     agent any
 
-    // 定义参数，区分运行环境
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
     parameters {
-        choice(name: 'ENV', choices: ['test', 'prod'], description: '选择运行环境')
+        choice(name: 'ENV', choices: ['beta', 'prod'], description: '运行环境，对应 config.yaml 的 environments.<env>')
+        string(name: 'PYTEST_ARGS', defaultValue: 'cases -q', description: 'pytest 参数，例如 cases -q 或 cases -m smoke -q')
+    }
+
+    environment {
+        CONFIG_CREDENTIAL_ID = "srm-api-test-config-${params.ENV}"
+        DB_CREDENTIAL_ID = "srm-api-test-databases-${params.ENV}"
+        PYTHON = '.venv\\Scripts\\python.exe'
+        PYTHONIOENCODING = 'utf-8'
+        PYTHONUTF8 = '1'
     }
 
     stages {
@@ -13,22 +33,55 @@ pipeline {
             }
         }
 
-        stage('运行脚本') {
+        stage('准备 Python 环境') {
             steps {
-                script {
-                    if (params.ENV == 'test') {
-                        echo "===== 正在执行【测试环境】脚本 ====="
-                        // 这里替换为你实际的运行命令，比如 bat 'python test_run.py'
-                        bat 'echo 这里执行测试脚本'
-                    } else {
-                        echo "===== 正在执行【正式环境】脚本 ====="
-                        // 正式环境加个手动确认
-                        input message: '确认执行正式环境脚本吗？', ok: '确认执行'
-                        // 这里替换为你实际的运行命令，比如 bat 'python prod_run.py'
-                        bat 'echo 这里执行正式脚本'
-                    }
+                bat '''
+if not exist .venv\\Scripts\\python.exe (
+    py -3 -m venv .venv
+)
+'''
+                bat '"%PYTHON%" -m pip install --upgrade pip'
+                bat '"%PYTHON%" -m pip install -r requirements.txt -r requirements-dev.txt'
+            }
+        }
+
+        stage('正式环境确认') {
+            when {
+                expression { params.ENV == 'prod' }
+            }
+            steps {
+                input message: '确认在正式环境执行全部用例吗？', ok: '确认执行'
+            }
+        }
+
+        stage('执行用例') {
+            steps {
+                withCredentials([
+                    file(credentialsId: env.CONFIG_CREDENTIAL_ID, variable: 'APP_CONFIG'),
+                    file(credentialsId: env.DB_CREDENTIAL_ID, variable: 'DB_CONFIG')
+                ]) {
+                    bat '''
+if not exist config mkdir config
+copy /Y "%APP_CONFIG%" "config\\config.yaml"
+copy /Y "%DB_CONFIG%" "config\\databases.yaml"
+'''
+                    bat '''
+chcp 65001 >nul
+"%PYTHON%" -m pytest %PYTEST_ARGS%
+'''
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'logs/**/*.log', allowEmptyArchive: true
+            // 构建结束后清理含凭据的配置文件
+            bat '''
+if exist "config\\config.yaml" del /F /Q "config\\config.yaml"
+if exist "config\\databases.yaml" del /F /Q "config\\databases.yaml"
+'''
         }
     }
 }
