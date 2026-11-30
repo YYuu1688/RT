@@ -7,10 +7,8 @@ pipeline {
     }
 
     parameters {
-        // 定时触发时使用默认值：beta
-        choice(name: 'ENV', choices: ['beta', 'prod'], defaultValue: 'beta', description: '选择运行环境')
-        // 默认只跑 PC；PDA token 恢复后把默认值改成 cases -q
-        string(name: 'PYTEST_ARGS', defaultValue: 'cases/pc -q', description: 'pytest 参数')
+        // choice 默认取第一个值 beta；定时触发时不需要手动选择
+        choice(name: 'ENV', choices: ['beta', 'prod'], description: '运行环境')
     }
 
     environment {
@@ -43,7 +41,7 @@ copy /Y "%DB_CONFIG%" "config\\databases.yaml"
 '''
                     bat '''
 chcp 65001 >nul
-"%LOCAL_PYTHON%" -m pytest %PYTEST_ARGS%
+"%LOCAL_PYTHON%" -m pytest cases/pc -q
 '''
                 }
             }
