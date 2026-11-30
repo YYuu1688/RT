@@ -25,8 +25,8 @@ pipeline {
         stage('执行 BETA 用例') {
             steps {
                 withCredentials([
-                    file(credentialsId: 'srm-api-test-config-beta', variable: 'APP_CONFIG'),
-                    file(credentialsId: 'srm-api-test-databases-beta', variable: 'DB_CONFIG')
+                    file(credentialsId: 'api-test-config-beta', variable: 'APP_CONFIG'),
+                    file(credentialsId: 'api-test-databases-beta', variable: 'DB_CONFIG')
                 ]) {
                     bat '''
 if not exist config mkdir config
