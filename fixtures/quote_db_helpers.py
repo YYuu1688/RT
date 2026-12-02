@@ -75,6 +75,27 @@ def fetch_whitelist_by_item(
     )
 
 
+def count_active_whitelist(db_client: DBClient) -> int:
+    """统计整张白名单表的启用记录数（不区分区域）。"""
+    value = db_client.fetch_value(
+        "SELECT COUNT(*) FROM non_win_item_whitelist WHERE status = 1"
+    )
+    return int(value or 0)
+
+
+def fetch_whitelist_row_by_id(
+    db_client: DBClient,
+    record_id: int,
+) -> dict[str, Any] | None:
+    """按 id 查询白名单记录，带审计时间，用于删除前后对比。"""
+    rows = db_client.fetch_all(
+        "SELECT id, area_id, item_no, status, create_time, update_time "
+        "FROM non_win_item_whitelist WHERE id = %s",
+        (int(record_id),),
+    )
+    return rows[0] if rows else None
+
+
 def fetch_latest_whitelist_by_item(
     db_client: DBClient,
     *,

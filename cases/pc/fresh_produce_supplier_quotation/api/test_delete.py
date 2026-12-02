@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import allure
 import pytest
 
@@ -10,7 +13,9 @@ from core.performance import ApiCategory, assert_response_time_from_response
 from fixtures.quote_assertions import QuoteAssert
 from fixtures.quote_db_helpers import (
     WHITELIST_DELETED_STATUS,
+    count_active_whitelist,
     fetch_latest_whitelist_by_item,
+    fetch_whitelist_row_by_id,
 )
 from interface.pc.fresh_produce_supplier_quotation.whitelist_interface import (
     WhitelistInterface,
@@ -36,6 +41,21 @@ class TestWhitelistDelete:
         item_no = whitelist_target["item_no"]
         db = module_db_client("fresh_produce_supplier_quotation")
 
+        # 删除前：全表启用数 + 区域列表总数
+        active_before = count_active_whitelist(db)
+        list_before_response = quote_whitelist_interface.query_list(
+            area_id=area_id,
+            page_no=1,
+            page_size=1,
+        )
+        ApiAssert.status_code(list_before_response, 200)
+        assert_response_time_from_response(
+            list_before_response,
+            ApiCategory.READ_LIST,
+        )
+        list_before = QuoteAssert.success(list_before_response)
+        total_before = list_before["body"]["total"]
+
         # 请求体是 id 数组；body=true 表示删除成功（2026-11-27 实测）
         delete_response = quote_whitelist_interface.delete(
             [whitelist_delete_case]
@@ -48,6 +68,31 @@ class TestWhitelistDelete:
         body = QuoteAssert.success(delete_response)
         assert body.get("body") is True, (
             f"删除响应 body 应为 true，实际：{body.get('body')!r}"
+        )
+
+        # 删除后：全表启用数减 1
+        active_after = count_active_whitelist(db)
+        assert active_after == active_before - 1, (
+            f"删除后启用记录数应减 1：删除前 {active_before}，"
+            f"删除后 {active_after}"
+        )
+
+        # 删除后：区域列表总数减 1
+        list_after_response = quote_whitelist_interface.query_list(
+            area_id=area_id,
+            page_no=1,
+            page_size=1,
+        )
+        ApiAssert.status_code(list_after_response, 200)
+        assert_response_time_from_response(
+            list_after_response,
+            ApiCategory.READ_LIST,
+        )
+        list_after = QuoteAssert.success(list_after_response)
+        total_after = list_after["body"]["total"]
+        assert total_after == total_before - 1, (
+            f"删除后列表总数应减 1：删除前 {total_before}，"
+            f"删除后 {total_after}"
         )
 
         # 删除接口的直接落库结果：软删后 status=9；
@@ -65,3 +110,170 @@ class TestWhitelistDelete:
             f"status={deleted_row['status'] if deleted_row else None}，"
             f"期望无记录或 status={WHITELIST_DELETED_STATUS}"
         )
+
+    @allure.title(
+        "生鲜厂商报价系统·删除后审计字段变化 "
+        "POST /portal/quote/whitelist/delete"
+    )
+    def test_删除后审计字段变化(
+        self,
+        quote_whitelist_interface: WhitelistInterface,
+        module_db_client,
+        whitelist_delete_case: int,
+    ) -> None:
+        db = module_db_client("fresh_produce_supplier_quotation")
+        before = fetch_whitelist_row_by_id(db, whitelist_delete_case)
+        assert before is not None and before["status"] == 1, (
+            f"删除前记录状态异常：id={whitelist_delete_case}"
+        )
+
+        # MySQL datetime 是秒级，等待跨秒后再删，确保 update_time 可比较
+        time.sleep(1.1)
+
+        delete_response = quote_whitelist_interface.delete(
+            [whitelist_delete_case]
+        )
+        ApiAssert.status_code(delete_response, 200)
+        assert_response_time_from_response(
+            delete_response,
+            ApiCategory.WRITE_UPDATE,
+        )
+        QuoteAssert.success(delete_response)
+
+        after = fetch_whitelist_row_by_id(db, whitelist_delete_case)
+        assert after is not None, f"删除后记录不应消失：id={whitelist_delete_case}"
+        assert after["status"] == WHITELIST_DELETED_STATUS
+        assert after["create_time"] == before["create_time"], (
+            f"删除后 create_time 不应变化：{before['create_time']} -> "
+            f"{after['create_time']}"
+        )
+        assert after["update_time"] > before["update_time"], (
+            f"删除后 update_time 应更新：{before['update_time']} -> "
+            f"{after['update_time']}"
+        )
+
+    @allure.title(
+        "生鲜厂商报价系统·删除后跨区域同货号不受影响 "
+        "POST /portal/quote/whitelist/delete"
+    )
+    def test_删除后跨区域同货号不受影响(
+        self,
+        quote_whitelist_interface: WhitelistInterface,
+        module_db_client,
+        cross_area_whitelist_pair: dict,
+    ) -> None:
+        db = module_db_client("fresh_produce_supplier_quotation")
+        pair = cross_area_whitelist_pair
+
+        delete_response = quote_whitelist_interface.delete(
+            [pair["delete_id"]]
+        )
+        ApiAssert.status_code(delete_response, 200)
+        assert_response_time_from_response(
+            delete_response,
+            ApiCategory.WRITE_UPDATE,
+        )
+        QuoteAssert.success(delete_response)
+
+        # 被删的一条是软删
+        deleted = fetch_whitelist_row_by_id(db, pair["delete_id"])
+        assert deleted is not None
+        assert deleted["status"] == WHITELIST_DELETED_STATUS
+
+        # 另一区域的同货号不受影响
+        keep_response = quote_whitelist_interface.query_list(
+            area_id=pair["keep_area_id"],
+            item_no=pair["item_no"],
+            page_no=1,
+            page_size=100,
+        )
+        ApiAssert.status_code(keep_response, 200)
+        assert_response_time_from_response(
+            keep_response,
+            ApiCategory.READ_LIST,
+        )
+        keep_body = QuoteAssert.success(keep_response)
+        assert any(
+            str(item["id"]) == str(pair["keep_id"])
+            for item in keep_body["body"]["list"]
+        ), (
+            f"删除区域 {pair['delete_area_id']} 的记录后，"
+            f"区域 {pair['keep_area_id']} 的同货号不应受影响："
+            f"itemNo={pair['item_no']}"
+        )
+
+        keep_row = fetch_whitelist_row_by_id(db, pair["keep_id"])
+        assert keep_row is not None and keep_row["status"] == 1
+
+    @allure.title(
+        "生鲜厂商报价系统·批量删除包含不存在的 id "
+        "POST /portal/quote/whitelist/delete"
+    )
+    def test_批量删除包含不存在的id(
+        self,
+        quote_whitelist_interface: WhitelistInterface,
+        module_db_client,
+        whitelist_delete_case: int,
+    ) -> None:
+        db = module_db_client("fresh_produce_supplier_quotation")
+        nonexistent_id = 999999999
+
+        response = quote_whitelist_interface.delete(
+            [whitelist_delete_case, nonexistent_id]
+        )
+        ApiAssert.status_code(response, 200)
+        assert_response_time_from_response(
+            response,
+            ApiCategory.WRITE_BATCH,
+        )
+        payload = response.json()
+        target = fetch_whitelist_row_by_id(db, whitelist_delete_case)
+        assert target is not None
+
+        # 2026-12-02 实测：不存在的 id 被忽略，存在的记录正常软删
+        assert payload.get("rsCode") == QuoteAssert.SUCCESS_CODE, (
+            f"批量删除包含不存在 id 时应返回成功，实际：{response.text}"
+        )
+        assert target["status"] == WHITELIST_DELETED_STATUS, (
+            "批量删除后存在的记录应被软删"
+        )
+
+    @allure.title(
+        "生鲜厂商报价系统·并发删除同一条记录 "
+        "POST /portal/quote/whitelist/delete"
+    )
+    def test_并发删除同一条记录(
+        self,
+        quote_whitelist_interface: WhitelistInterface,
+        module_db_client,
+        whitelist_delete_case: int,
+    ) -> None:
+        db = module_db_client("fresh_produce_supplier_quotation")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(
+                    quote_whitelist_interface.delete,
+                    [whitelist_delete_case],
+                )
+                for _ in range(2)
+            ]
+            responses = [future.result() for future in futures]
+
+        for response in responses:
+            ApiAssert.status_code(response, 200)
+            assert_response_time_from_response(
+                response,
+                ApiCategory.WRITE_UPDATE,
+            )
+
+        successes = [
+            response
+            for response in responses
+            if response.json().get("rsCode") == QuoteAssert.SUCCESS_CODE
+        ]
+        assert successes, "并发删除至少应有一次业务成功"
+
+        row = fetch_whitelist_row_by_id(db, whitelist_delete_case)
+        assert row is not None
+        assert row["status"] == WHITELIST_DELETED_STATUS

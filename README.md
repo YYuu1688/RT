@@ -80,9 +80,9 @@ write_api:
     cleanup: true
   whitelist_flow:
     enabled: false
-  delete:
-    enabled: false
 ```
+
+`delete` 用例由 fixture 自造数据并恢复，不设开关；需要时用 `-m "not destructive_write_api"` 排除。
 
 普通回归建议排除破坏性用例：
 

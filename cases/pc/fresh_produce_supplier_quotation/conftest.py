@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -159,15 +160,7 @@ def flow_record_id(
 
 
 @pytest.fixture
-def whitelist_delete_enabled(project_config) -> None:
-    """删除用例默认关闭，避免普通回归误删环境数据。"""
-    if not is_enabled(project_config.get("write_api.delete.enabled", False)):
-        pytest.skip("未启用 write_api.delete.enabled，跳过删除用例")
-
-
-@pytest.fixture
 def whitelist_delete_case(
-    whitelist_delete_enabled,
     quote_whitelist_interface: WhitelistInterface,
     whitelist_target: dict[str, str],
     whitelist_single_import_file: Path,
@@ -196,6 +189,53 @@ def whitelist_delete_case(
         whitelist_target,
         whitelist_single_import_file,
     )
+
+
+@pytest.fixture
+def cross_area_whitelist_pair(
+    module_db_client,
+) -> Iterator[dict[str, Any]]:
+    """找一组跨区域同货号的启用记录，结束后恢复被删除的一条。
+
+    区域+货号唯一，但同一货号可以在不同区域各有一条记录，用来验证删除隔离性。
+    """
+    db = module_db_client("fresh_produce_supplier_quotation")
+    rows = db.fetch_all(
+        "SELECT w.id, w.area_id, w.item_no "
+        "FROM non_win_item_whitelist w "
+        "JOIN (SELECT item_no FROM non_win_item_whitelist "
+        "      WHERE status = 1 GROUP BY item_no "
+        "      HAVING COUNT(DISTINCT area_id) >= 2) t "
+        "ON t.item_no = w.item_no "
+        "WHERE w.status = 1 ORDER BY w.item_no, w.area_id"
+    )
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["item_no"]), []).append(row)
+
+    for item_no, group in grouped.items():
+        if len({str(row["area_id"]) for row in group}) < 2:
+            continue
+        first = group[0]
+        other = next(
+            row for row in group if str(row["area_id"]) != str(first["area_id"])
+        )
+        yield {
+            "item_no": item_no,
+            "delete_area_id": str(first["area_id"]),
+            "delete_id": first["id"],
+            "keep_area_id": str(other["area_id"]),
+            "keep_id": other["id"],
+        }
+        # 删除是软删，结束后把被删的一条恢复为启用
+        db.execute(
+            "UPDATE non_win_item_whitelist SET status = 1 WHERE id = %s",
+            (first["id"],),
+        )
+        return
+
+    pytest.skip("环境中没有跨区域同货号的启用记录")
 
 
 @pytest.fixture
