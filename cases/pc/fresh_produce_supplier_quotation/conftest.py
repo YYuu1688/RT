@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from core.request_client import RequestClient, RetryConfig
 from fixtures.api_helpers import is_enabled
 from fixtures.quote_assertions import QuoteAssert
 from fixtures.quote_db_helpers import fetch_whitelist_rows_by_items
@@ -157,6 +158,30 @@ def flow_record_id(
         f"itemNo={whitelist_target['item_no']}"
     )
     return items[0]["id"]
+
+
+@pytest.fixture
+def quote_whitelist_unauth_client(project_config) -> RequestClient:
+    """无鉴权客户端：只带模块 base_url 和公共头，不带 Authorization/Cookie。"""
+    pc_cfg = project_config.get_env("pc", {}) or {}
+    module_cfg = project_config.get_env(
+        "pc.modules.fresh_produce_supplier_quotation",
+        {},
+    ) or {}
+    base_url = str(module_cfg.get("base_url") or "").strip()
+    if not base_url:
+        pytest.skip("未配置模块 base_url，跳过无鉴权用例")
+
+    headers: dict[str, str] = {}
+    for source in (pc_cfg.get("headers") or {}, module_cfg.get("headers") or {}):
+        headers.update({str(key): str(value) for key, value in source.items()})
+
+    return RequestClient(
+        base_url=base_url,
+        default_headers=headers,
+        timeout=float(pc_cfg.get("timeout", 10) or 10),
+        retry_config=RetryConfig(total=0, status_codes=set()),
+    )
 
 
 @pytest.fixture

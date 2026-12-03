@@ -60,6 +60,7 @@ logs/<YYYYMMDD_HHMMSS>/
 - 流程用例：`cases/<端>/<模块>/flow/`，串联多个接口，一个业务流程一个文件。
 - 模块共享 fixture 放模块 `conftest.py`；登录、客户端、数据库等通用 fixture 放 `cases/conftest.py`。
 - 模块内的接口清单、写库开关和数据文件说明见模块 `README.md`，例如 [cases/pc/fresh_produce_supplier_quotation/README.md](cases/pc/fresh_produce_supplier_quotation/README.md)。
+- 全量用例矩阵（端 / 模块 / 接口 / 用例 / 传参 / 断言）见 [CASE_MATRIX.md](CASE_MATRIX.md)，每次改用例必须同步更新。
 
 常用标记（已在 `pyproject.toml` 注册）：
 

@@ -1,0 +1,150 @@
+# 接口用例矩阵
+
+> 单一事实源：按「端 → 模块 → 接口 → 用例 → 传参 → 断言」记录所有接口用例。
+> 每次新增、修改、删除用例，必须在同一次提交里同步更新本文件。
+> 维护规则见 `skills/module-interface-case-authoring/SKILL.md` 的「用例矩阵维护」。
+
+更新时间：2026-12-03
+
+## 图例
+
+- 端：PC / PDA
+- 耗时分类：`READ_LIST`、`READ_DETAIL`、`WRITE_CREATE`、`WRITE_UPDATE`、`WRITE_BATCH`、`WRITE_CORE`
+- 执行条件：pytest 标记、配置开关、前置数据要求
+
+---
+
+## PC
+
+### 1. PC 登录
+
+模块：PC 公共登录  
+接口：`POST /openapi/ssoLogin`  
+文件：`cases/pc/test_login.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `TestPcLogin.test_PC登录` | `pc.login.payload`：`userId`、`areaCode`、`pwd`、`type`（本地 `config/config.yaml`） | HTTP 200；耗时 `WRITE_CORE`；业务码 200；响应能取到 token 且非空 | `smoke` |
+
+---
+
+### 2. 生鲜厂商报价系统（fresh_produce_supplier_quotation）
+
+#### 2.1 查询白名单 `queryList`
+
+接口：`POST /portal/quote/whitelist/queryList`  
+文件：`cases/pc/fresh_produce_supplier_quotation/api/test_query_list.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `test_查询白名单列表` | `{"areaId":"1","pageNo":1,"pageSize":100}` | HTTP 200；`READ_LIST`；`rsCode=00000000`、`msg=Success`；`pageNo=1`、`pageSize=100`；`body.list` 非空；接口 `body.total` == DB `COUNT(*) WHERE area_id=1 AND status=1` | `smoke` |
+| `test_按商品编码查询白名单_数据库一致性` | `{"areaId":"1","itemNo":"4143235","pageNo":1,"pageSize":100}` | HTTP 200；`READ_LIST`；成功契约；接口 `total` == DB 条件计数；接口 `list` 与 DB 明细逐条比对：`id`、`areaId`、`itemNo`、`itemName`、`categoryName` 名称部分、`lineName=line_code-line_name` | `smoke` |
+
+#### 2.2 下载模板 `getTemplate`
+
+接口：`GET /portal/quote/whitelist/getTemplate`  
+文件：`cases/pc/fresh_produce_supplier_quotation/api/test_get_template.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `test_下载白名单模板` | 无 | 接口 HTTP 200；`READ_DETAIL`；`rsCode/msg` 成功；返回地址以 `.xlsx` 结尾；文件下载 HTTP 200；`READ_DETAIL`；Content-Type 为 xlsx；`Sheet1` 存在；表头为 `区域/货号`；保存到 `logs/downloads/whitelist_template.xlsx` | 无 |
+
+#### 2.3 导入预览 `importPreview`
+
+接口：`POST /portal/quote/whitelist/importPreview`（multipart）  
+文件：`cases/pc/fresh_produce_supplier_quotation/api/test_import_preview.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `test_导入白名单预览` | multipart 文件 `data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx` | HTTP 200；`WRITE_CREATE`；成功契约；`body.total=3`；`itemNo` 顺序为 `141285、1923803、12780`；每行 `areaName` 与 `config/areas.yaml` 一致；`verStatus=1`；`verResult="通过, 待导入"` | 无 |
+
+#### 2.4 导入确认 `importConfirm`
+
+接口：`POST /portal/quote/whitelist/importConfirm`  
+文件：`cases/pc/fresh_produce_supplier_quotation/api/test_import_confirm.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `test_导入白名单确认_显式入参` | JSON 数组，3 条：`{"lineNo":2/3/4,"areaId":"2","areaName":"华北","itemNo":"141285/1923803/12780","verStatus":1,"verResult":"通过, 待导入"}` | HTTP 200；`WRITE_BATCH`；成功契约；执行前后全表启用数 `+3`；每个货号新增且仅新增 1 行；新增行 `status=1`；`item_name/category_code/category_name/line_code/line_name` 与 `items` 主数据一致 | `write_api.import_confirm.enabled=true`；`cleanup=true` 时删除本次新增行 |
+
+#### 2.5 删除 `delete`
+
+接口：`POST /portal/quote/whitelist/delete`  
+文件：`cases/pc/fresh_produce_supplier_quotation/api/test_delete.py`  
+说明：请求体是 id 数组；删除为软删（`status` 1 → 9）；用例不设配置开关，默认执行。
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `test_删除白名单_软删` | `[id]`（华东 3505095） | HTTP 200；`WRITE_UPDATE`；成功契约；`body=true`；全表启用数 -1；区域列表 `total` -1；DB 最新记录 `status=9` 或物理删除无记录 | `write_api`、`destructive_write_api` |
+| `test_删除后审计字段变化` | `[id]` | HTTP 200；`WRITE_UPDATE`；`status=9`；`create_time` 不变；`update_time` 更新；全表启用数 -1 | 同上 |
+| `test_删除后跨区域同货号不受影响` | `[delete_id]`（动态选择跨区域同货号） | 被删记录 `status=9`；另一区域同货号仍可查且 `status=1`；全表启用数 -1 | 同上 |
+| `test_批量删除包含不存在的id` | `[valid_id, 999999999]` | HTTP 200；成功契约；存在的记录 `status=9`；不存在的 id 被忽略；全表启用数 -1 | 同上 |
+| `test_并发删除同一条记录` | 两个并发请求各传 `[id]` | 两个请求 HTTP 200；至少一次业务成功；最终 `status=9`；全表启用数 -1 | 同上 |
+| `test_删除不存在的数据` | `[999999999]` | HTTP 200；业务码 `rtmart-quote-portal-030301`；`body=null`；全表启用数不变 | 同上 |
+| `test_删除入参校验` | 11 个子用例，见下表 | 见下表；每个子用例执行前后全表启用数不变 | 同上 |
+| `test_删除虚假查询参数` | `[id]` + query `?fakeParam=fakeValue` | HTTP 200；成功契约；未知 query 参数被忽略，正常删除；`status=9`；全表启用数 -1 | 同上 |
+| `test_删除SQL注入` | `["152 OR 1=1"]`、`["152' OR '1'='1"]`、`["152; DROP TABLE non_win_item_whitelist; --"]` | HTTP 400；全表启用数不变；表结构正常 | 同上 |
+| `test_未登录删除` | 无鉴权客户端传 `[id]` | HTTP 200 返回 SSO 登录页 HTML 或 401/403；不返回业务成功；目标记录 `status=1`；全表启用数不变 | 同上 |
+
+**入参校验子表：**
+
+| 子用例 | 入参 | 期望结果 |
+|---|---|---|
+| `no_body` | 不传 body | HTTP 400 |
+| `missing_param` | `[]` | HTTP 200 + `rtmart-quote-portal-030301`，`body=null` |
+| `missing_value` | `[null]` | HTTP 200 + `rtmart-quote-portal-030301`，`body=null` |
+| `fake_body_param` | `[{"id":1,"fake":"fakeValue"}]` | HTTP 400 |
+| `null_body` | 裸 `null` | HTTP 400 |
+| `object_body` | `{}` | HTTP 400 |
+| `string_body` | `"abc"` | HTTP 400 |
+| `number_body` | `123` | HTTP 400 |
+| `non_numeric_id` | `["abc"]` | HTTP 400 |
+| `negative_id` | `[-1]` | HTTP 200 + `rtmart-quote-portal-030301` |
+| `zero_id` | `[0]` | HTTP 200 + `rtmart-quote-portal-030301` |
+
+#### 2.6 流程：删除 → 导入 → 查询
+
+接口链路：`POST /portal/quote/whitelist/delete` → `importPreview` → `importConfirm`  
+文件：`cases/pc/fresh_produce_supplier_quotation/flow/test_delete_import_query.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `test_有数据_删除后导入再查询` | 华东（`area_id=1`）+ `3505095`；导入文件 `data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx`；删除 `[id]`；查询 `{"areaId":"1","itemNo":"3505095"}`；确认导入传预览结果 | 每个接口 HTTP 200 + 对应耗时分类 + 成功契约；删除后查询 `total=0`、`list=[]`；DB 最新记录 `status=9`；预览 1 行且 `areaId/itemNo/verStatus=1/verResult` 正确；确认导入成功；导入后查询能定位到记录且 `itemName` 非空；DB 最新记录 `status=1`，名称/分类/条线与 `items` 主数据一致；查库次数 2 | `write_api.whitelist_flow.enabled=true`；`flow`、`write_api`、`destructive_write_api` |
+
+---
+
+## PDA
+
+### 1. 查询库位列表
+
+模块：PDA  
+接口：`POST /app/unified/forwarding/hdOffQryPositionList`  
+文件：`cases/pda/test_position.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `TestPdaPosition.test_查询库位列表` | body：`appVersionNo=7.9.11`、`data.storeNo=1001`、`deviceId=25073M00F8`、`ipAddr=10.211.242.50`、`osType=1`、`storeId=1001`、`token=<pda.token>`、`viewSize=480x728`、`warehouseNo=10`；query：`signature`、`idempotent`（`config/config.yaml` 的 `pda.*`） | HTTP 200；`READ_LIST`；`errorCode=0`；`success=true`；库位列表非空；列表项结构符合约定 | `smoke`；当前静态 token 已过期，Jenkins 暂不执行 `cases/pda` |
+
+---
+
+## 测试数据与文件
+
+| 文件 | 内容 | 使用方 |
+|---|---|---|
+| `data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx` | 华北 `141285、1923803、12780` 三行 | 导入预览、导入确认 |
+| `data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx` | 华东 `3505095` 单行 | 删除、流程、删除 fixture 造数 |
+| `data/pc/fresh_produce_supplier_quotation/whitelist_import.yaml` | 生成 `whitelist_import.xlsx` 的数据源 | `scripts/generate_whitelist_import.py` |
+| `config/areas.yaml` | 区域编码映射：`1=华东、2=华北、3=东北、4=华中、5=华南` | 区域名称断言 |
+
+---
+
+## 维护检查清单
+
+新增或修改用例时，逐项确认：
+
+- [ ] 本文件对应行已更新
+- [ ] 「传参」列写的是实际 key/value，不是“见代码”
+- [ ] 「断言」列写的是实际校验点，不是“校验正确”
+- [ ] 新增/删除用例时，表格行同步新增/删除
+- [ ] 配置开关、标记变化时，「执行条件」列同步更新
+- [ ] 顶部「更新时间」已更新

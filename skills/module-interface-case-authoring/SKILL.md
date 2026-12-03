@@ -111,6 +111,48 @@ db_rows = fetch_whitelist_page(db, area_id="1", page_no=1, page_size=100)
 assert_whitelist_matches(api_items, db_rows)
 ```
 
+### 删除 / 新增用例：默认做全表数量前后比对
+
+单接口删除、新增（例如导入确认）用例，默认在操作前后各查一次业务表的启用记录数：
+
+```python
+before = count_active_whitelist(db)
+# 调用删除或新增接口
+after = count_active_whitelist(db)
+
+assert after == before - 1   # 删除 1 条
+assert after == before + n   # 新增 n 条
+```
+
+要求：
+
+- 前后查询口径一致：同一张表、同一个状态条件（例如 `status=1`）
+- 断言信息带出前后数量，失败时能直接定位
+- 非法入参、未登录、SQL 注入等“不应改动数据”的场景，断言 `after == before`
+- 流程用例如果已经声明 DB 查询次数预算（例如只允许查 2 次），按预算执行，不强制每次操作前后都查
+
+参考实现：`fixtures/quote_db_helpers.py` 的 `count_active_whitelist()`。
+
+### 用例矩阵维护（强制）
+
+项目根目录维护 `CASE_MATRIX.md`，按「端 → 模块 → 接口 → 用例 → 传参 → 断言」记录所有接口用例。
+
+每次新增、修改、删除用例，必须在同一次提交里同步更新 `CASE_MATRIX.md`：
+
+- 新增用例：新增对应表格行
+- 修改传参：更新「传参」列
+- 修改断言：更新「断言」列
+- 删除用例：删除对应表格行
+- 开关、标记变化：更新「执行条件」列
+- 更新时间：更新文件顶部日期
+
+要求：
+
+- 「传参」写实际 key/value，不写“见代码”
+- 「断言」写实际校验点，不写“校验正确”
+- 表格是用例清单的唯一事实源；代码与表格不一致时，先改表格再改代码
+- 不允许只改代码不改矩阵
+
 ## 6. 数据库映射
 
 先查清表，再写 SQL：

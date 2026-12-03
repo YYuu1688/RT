@@ -11,6 +11,7 @@ from core.assertion import ApiAssert
 from core.performance import ApiCategory, assert_response_time_from_response
 from fixtures.quote_assertions import QuoteAssert
 from fixtures.quote_db_helpers import (
+    count_active_whitelist,
     fetch_item_master,
     fetch_whitelist_rows_by_items,
 )
@@ -36,6 +37,9 @@ class TestWhitelistImportConfirm:
     ) -> None:
         db = module_db_client("fresh_produce_supplier_quotation")
 
+        # 新增用例默认做全表启用数前后比对
+        active_before = count_active_whitelist(db)
+
         confirm_response = quote_whitelist_interface.import_confirm(
             import_confirm_payload
         )
@@ -45,6 +49,12 @@ class TestWhitelistImportConfirm:
             ApiCategory.WRITE_BATCH,
         )
         QuoteAssert.success(confirm_response)
+
+        active_after = count_active_whitelist(db)
+        assert active_after == active_before + len(import_confirm_payload), (
+            f"导入确认后启用记录数应增加 {len(import_confirm_payload)}："
+            f"执行前 {active_before}，执行后 {active_after}"
+        )
 
         after_rows = fetch_whitelist_rows_by_items(db, import_confirm_payload)
         new_rows = [
