@@ -88,11 +88,20 @@ cases/pc/fresh_produce_supplier_quotation/
 导入预览使用前置文件：
 
 ```text
-data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx      # 单接口用例：华北 3 行
+data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx      # 固定文件回归：华北 3 行
 data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx # 流程用例：华东 3505095 单行
 ```
 
-注意：区域列必须是**数字单元格**，`1 = 华东`、`2 = 华北`，映射见 `config/areas.yaml`。
+导入预览用例：
+
+- 单行/多行有效文件：从 `items` 主数据动态取区域+货号，用 openpyxl 生成 xlsx
+- 固定文件回归：`whitelist_import.xlsx`
+- 文件格式：仅支持 `.xlsx`；`.xls` / `.txt` / `.csv` 拒绝
+- 文件大小：上限 1MB；超过 1MB 按异常文件断言处理
+- 表头按列位置解析，表头名称不参与校验
+- 区域列必须是**数字单元格**，文本区域会被判为“区域不能为空”，映射见 `config/areas.yaml`
+- 预览只读，所有用例断言执行前后白名单启用数不变
+- 异常文件（空文件、损坏、超过 1MB）：允许成功无内容或错误，断言耗时 ≤3000ms、状态在 200/400/413/500、成功时 `total=0`、业务错误码 030301、DB 不变
 
 响应时间按接口分类断言：
 

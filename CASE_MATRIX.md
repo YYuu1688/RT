@@ -11,10 +11,11 @@
 2026-12-07，`pytest cases/pc/fresh_produce_supplier_quotation/api -q`：
 
 ```text
-47 passed
+75 passed
 ```
 
-- 用例构成：删除 22 个、导入确认 21 个、查询/模板/预览 4 个
+- 用例构成：删除 22 个、导入确认 21 个、导入预览 29 个、查询/模板 3 个
+- 导入预览的异常文件只断言不导入内容、不写库，不校验状态码和文案
 - 导入确认已移除「区域与货号不匹配」用例（后端行为待重新确认）
 - 非关键字段（verStatus/verResult/lineNo）不单独建用例
 - 其余用例均通过
@@ -69,7 +70,30 @@
 
 | 用例 | 传参 | 断言 | 执行条件 |
 |---|---|---|---|
-| `test_导入白名单预览` | multipart 文件 `data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx` | HTTP 200；`WRITE_CREATE`；成功契约；`body.total=3`；`itemNo` 顺序为 `141285、1923803、12780`；每行 `areaName` 与 `config/areas.yaml` 一致；`verStatus=1`；`verResult="通过, 待导入"` | 无 |
+| `test_导入预览_单行有效` | 从 `items` 动态取 1 行；区域/货号写数字单元格 | 200；`WRITE_CREATE`；`total=1`；`lineNo=2`；`areaId/areaName/itemNo` 回显；`verStatus=1`；`verResult="通过, 待导入"`；DB 不变 | 无 |
+| `test_导入预览_多行有效` | 动态取 2 行 | `total=2`；`lineNo` 2/3；每行字段正确；DB 不变 | 无 |
+| `test_导入预览_固定文件回归` | `whitelist_import.xlsx` | `total=3`；`itemNo` 为 `141285/1923803/12780`；`areaName` 映射；`verStatus=1`；`verResult` 正确；DB 不变 | 无 |
+| `test_导入预览_不支持的文件格式` | `.xls` / `.txt` / `.csv` | 200 + `rtmart-quote-portal-030301`；msg 含 `xlsx`；DB 不变 | 无 |
+| `test_导入预览_无后缀` | 无后缀文件 | 同上 | 无 |
+| `test_导入预览_空文件` | 0 字节 xlsx | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 绿 |
+| `test_导入预览_损坏的xlsx` | 1.5MB 非 xlsx 内容 | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 绿 |
+| `test_导入预览_超过1MB_有效xlsx` | 900 行有效 xlsx，>1MB | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 绿 |
+| `test_导入预览_只有表头` | 表头无数据 | 200 + 030301；msg 含“可导入”；DB 不变 | 无 |
+| `test_导入预览_表头缺失` | 只有区域列 | `total=1`；`itemNo=null`；`verStatus=0`；`verResult` 含“货号” | 无 |
+| `test_导入预览_表头名称错误` | 表头“商品编码” | 按列位置解析；`itemNo` 正确；`verStatus=1` | 无 |
+| `test_导入预览_额外列` | 第三列备注 | 忽略；`total=1`；`itemNo` 正确 | 无 |
+| `test_导入预览_表头顺序交换` | 货号/区域互换 | 按列位置解析；`areaId=货号值`、`itemNo=区域值`；`verStatus=0` | 无 |
+| `test_导入预览_区域文本` | 区域单元格“华北” | `areaId=null`；`verStatus=0`；`verResult` 含“区域” | 无 |
+| `test_导入预览_非法区域` | `areaId=999` | `areaId="999"`；`verStatus=0`；`verResult` 含“权限” | 无 |
+| `test_导入预览_货号不存在` | `itemNo=999999999` | `verStatus=0`；`verResult` 含“货号不存在” | 无 |
+| `test_导入预览_重复行` | 同一行两次 | `total=2`；第一行通过；第二行 `verStatus=0` 且含“重复” | 无 |
+| `test_导入预览_空行` | 有效 / 空行 / 有效 | `total=2`；`lineNo` 2/4；第二行“重复” | 无 |
+| `test_导入预览_混合行` | 有效 + 非法区域 | `total=2`；第一行 1，第二行 0 | 无 |
+| `test_导入预览_SQL注入货号` | 货号注入字符串 | `itemNo=null`；`verStatus=0`；`verResult` 含“货号” | 无 |
+| `test_导入预览_文件名边界` | `../../evil.xlsx`、`a..b.xlsx`、300 字符、`FILE.XLSX`、中文、双后缀 | 均 200 成功；DB 不变；文件名未做限制 | 无 |
+| `test_未登录导入预览` | 无鉴权客户端 | 200 登录页 HTML 或 401/403；DB 不变 | 无 |
+
+> 导入预览是只读接口，所有用例都断言执行前后白名单启用数不变。
 
 #### 2.4 导入确认 `importConfirm`
 
