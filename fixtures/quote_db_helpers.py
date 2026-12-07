@@ -83,6 +83,20 @@ def count_active_whitelist(db_client: DBClient) -> int:
     return int(value or 0)
 
 
+def count_active_whitelist_by_area(
+    db_client: DBClient,
+    *,
+    area_id: str,
+) -> int:
+    """统计指定区域的启用记录数。"""
+    value = db_client.fetch_value(
+        "SELECT COUNT(*) FROM non_win_item_whitelist "
+        "WHERE area_id = %s AND status = 1",
+        (str(area_id),),
+    )
+    return int(value or 0)
+
+
 def fetch_whitelist_row_by_id(
     db_client: DBClient,
     record_id: int,

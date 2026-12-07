@@ -78,7 +78,6 @@ logs/<YYYYMMDD_HHMMSS>/
 write_api:
   import_confirm:
     enabled: false
-    cleanup: true
   whitelist_flow:
     enabled: false
 ```

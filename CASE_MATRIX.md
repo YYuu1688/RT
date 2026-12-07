@@ -4,7 +4,20 @@
 > 每次新增、修改、删除用例，必须在同一次提交里同步更新本文件。
 > 维护规则见 `skills/module-interface-case-authoring/SKILL.md` 的「用例矩阵维护」。
 
-更新时间：2026-12-03
+更新时间：2026-12-07
+
+## 最近运行结果
+
+2026-12-07，`pytest cases/pc/fresh_produce_supplier_quotation/api -q`：
+
+```text
+47 passed
+```
+
+- 用例构成：删除 22 个、导入确认 21 个、查询/模板/预览 4 个
+- 导入确认已移除「区域与货号不匹配」用例（后端行为待重新确认）
+- 非关键字段（verStatus/verResult/lineNo）不单独建用例
+- 其余用例均通过
 
 ## 图例
 
@@ -65,7 +78,24 @@
 
 | 用例 | 传参 | 断言 | 执行条件 |
 |---|---|---|---|
-| `test_导入白名单确认_显式入参` | JSON 数组，3 条：`{"lineNo":2/3/4,"areaId":"2","areaName":"华北","itemNo":"141285/1923803/12780","verStatus":1,"verResult":"通过, 待导入"}` | HTTP 200；`WRITE_BATCH`；成功契约；执行前后全表启用数 `+3`；每个货号新增且仅新增 1 行；新增行 `status=1`；`item_name/category_code/category_name/line_code/line_name` 与 `items` 主数据一致 | `write_api.import_confirm.enabled=true`；`cleanup=true` 时删除本次新增行 |
+| `test_导入白名单确认_正常导入` | 参数化 4 组单条 payload：华东 `4267689`、华北 `203149`、东北 `844771`、华南 `1001141`；payload 为 `{"lineNo":2,"areaId":"<区域>","areaName":"<区域名>","itemNo":"<货号>","verStatus":1,"verResult":"通过, 待导入"}`；华中暂无数据不覆盖 | HTTP 200；`WRITE_BATCH`；成功契约；`body.total=1`；`body.list[0]` 的 `lineNo/areaId/itemNo` 回显正确；`verResult="导入成功"`；导入前目标 0 行、导入后 1 行；全表/区域启用数 +1；新行 `status=1`；`item_name/category_code/category_name/line_code/line_name` 与 `items` 主数据一致；不校验 `verStatus`、id、`create_id/update_id`、时间字段 | `write_api.import_confirm.enabled=true`；`smoke`、`write_api`、`destructive_write_api`；fixture 先快照并清空目标，结束后按快照恢复 |
+
+其他导入确认用例（均受 `write_api.import_confirm.enabled` 控制）：
+
+| 用例 | 传参 | 断言/预期 | 状态 |
+|---|---|---|---|
+| `test_导入入参结构校验` | 不传 body / 裸 `null` / `[]` / `[null]` | 400；或 200 + `rtmart-quote-portal-030301`、`body=null`；执行前后启用数不变 | 绿 |
+| `test_导入条目带额外字段` | 正常条目 + `"fakeField":"fakeValue"` | 200 成功；目标 1 行；启用数 +1 | 绿 |
+| `test_导入条目类型宽松` | itemNo 传 int / areaId 传 int | 200 成功；目标 1 行；启用数 +1；记录当前宽松行为 | 绿 |
+| `test_导入缺货号或区域` | 去掉 `itemNo` / `areaId` | 200；条目 `verStatus=0`、`verResult` 含“不存在”；不写库 | 绿 |
+| `test_导入货号不存在` | itemNo=`999999999` | 200；条目 `verStatus=0`、`verResult` 含“不存在”；不写库 | 绿 |
+| `test_导入非法区域` | areaId=`999` | 200；条目 `verStatus=0`、`verResult` 含“区域/权限”；不写库 | 绿 |
+| `test_导入同批重复货号` | 同一条货号出现两次 | 200；第一条成功、第二条“已存在”；只落 1 行；启用数 +1 | 绿 |
+| `test_导入幂等重复导入` | 同一 payload 连续两次 | 第二次“已存在”；只落 1 行；启用数 +1 | 绿 |
+| `test_导入并发幂等` | 两线程同时导入同一 payload | 两个都 200；只落 1 行；启用数 +1 | 绿 |
+| `test_导入区域隔离` | 导入区域 1 的目标 | 区域 2 启用数不变；区域 1 其他货号状态不变 | 绿 |
+| `test_未登录导入` | 无鉴权客户端 | 200 登录页 HTML 或 401/403；不写库；启用数不变 | 绿 |
+| `test_导入SQL注入货号` | itemNo=`4267689' OR '1'='1` | 200；条目 `verStatus=0`、含“不存在”；不写库 | 绿 |
 
 #### 2.5 删除 `delete`
 
@@ -131,7 +161,7 @@
 
 | 文件 | 内容 | 使用方 |
 |---|---|---|
-| `data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx` | 华北 `141285、1923803、12780` 三行 | 导入预览、导入确认 |
+| `data/pc/fresh_produce_supplier_quotation/whitelist_import.xlsx` | 华北 `141285、1923803、12780` 三行 | 导入预览 |
 | `data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx` | 华东 `3505095` 单行 | 删除、流程、删除 fixture 造数 |
 | `data/pc/fresh_produce_supplier_quotation/whitelist_import.yaml` | 生成 `whitelist_import.xlsx` 的数据源 | `scripts/generate_whitelist_import.py` |
 | `config/areas.yaml` | 区域编码映射：`1=华东、2=华北、3=东北、4=华中、5=华南` | 区域名称断言 |

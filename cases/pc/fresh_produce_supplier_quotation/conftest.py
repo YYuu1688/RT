@@ -15,7 +15,6 @@ import pytest
 from core.request_client import RequestClient, RetryConfig
 from fixtures.api_helpers import is_enabled
 from fixtures.quote_assertions import QuoteAssert
-from fixtures.quote_db_helpers import fetch_whitelist_rows_by_items
 from interface.pc.fresh_produce_supplier_quotation.whitelist_interface import (
     WhitelistInterface,
 )
@@ -29,36 +28,22 @@ WHITELIST_SINGLE_IMPORT_FILE = Path(
     "data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx"
 )
 
-# 取值来自 whitelist_import.xlsx 的预览结果，结构对齐
-# contracts/pc/fresh_produce_supplier_quotation.json 的
-# pc.quote.whitelist.import_confirm。单接口用例不调用 importPreview，
-# 因此这里写显式入参。
-IMPORT_CONFIRM_PAYLOAD: list[dict[str, Any]] = [
-    {
-        "lineNo": 2,
-        "areaId": "2",
-        "areaName": "华北",
-        "itemNo": "141285",
-        "verStatus": 1,
-        "verResult": "通过, 待导入",
-    },
-    {
-        "lineNo": 3,
-        "areaId": "2",
-        "areaName": "华北",
-        "itemNo": "1923803",
-        "verStatus": 1,
-        "verResult": "通过, 待导入",
-    },
-    {
-        "lineNo": 4,
-        "areaId": "2",
-        "areaName": "华北",
-        "itemNo": "12780",
-        "verStatus": 1,
-        "verResult": "通过, 待导入",
-    },
-]
+# 导入确认用例快照/恢复需要覆盖的完整字段
+WHITELIST_COLUMNS = (
+    "id",
+    "area_id",
+    "item_no",
+    "item_name",
+    "category_code",
+    "category_name",
+    "line_code",
+    "line_name",
+    "status",
+    "create_id",
+    "create_time",
+    "update_id",
+    "update_time",
+)
 
 
 def _query_active_whitelist_items(
@@ -98,18 +83,62 @@ def whitelist_import_file() -> Path:
 
 
 @pytest.fixture
-def import_confirm_payload() -> list[dict[str, Any]]:
-    """importConfirm 显式入参；每个用例拿到独立副本。"""
-    return [dict(item) for item in IMPORT_CONFIRM_PAYLOAD]
-
-
-@pytest.fixture
 def import_confirm_enabled(project_config) -> None:
     """写库开关未打开时跳过用例，避免普通回归误写库。"""
     if not is_enabled(
         project_config.get("write_api.import_confirm.enabled", False)
     ):
         pytest.skip("未启用 write_api.import_confirm.enabled，跳过写库用例")
+
+
+def _snapshot_whitelist_target(db, area_id, item_no) -> list[dict[str, Any]]:
+    column_sql = ", ".join(WHITELIST_COLUMNS)
+    return db.fetch_all(
+        f"SELECT {column_sql} FROM non_win_item_whitelist "
+        "WHERE area_id = %s AND item_no = %s",
+        (str(area_id), str(item_no)),
+    )
+
+
+def _clear_whitelist_target(db, area_id, item_no) -> None:
+    db.execute(
+        "DELETE FROM non_win_item_whitelist "
+        "WHERE area_id = %s AND item_no = %s",
+        (str(area_id), str(item_no)),
+    )
+
+
+def _restore_whitelist_target(db, area_id, item_no, snapshot) -> None:
+    _clear_whitelist_target(db, area_id, item_no)
+    column_sql = ", ".join(WHITELIST_COLUMNS)
+    placeholders = ", ".join(["%s"] * len(WHITELIST_COLUMNS))
+    for row in snapshot:
+        db.execute(
+            f"INSERT INTO non_win_item_whitelist ({column_sql}) "
+            f"VALUES ({placeholders})",
+            tuple(row[column] for column in WHITELIST_COLUMNS),
+        )
+
+
+@pytest.fixture
+def import_confirm_case_target(
+    request,
+    import_confirm_enabled,
+    module_db_client,
+) -> Iterator[dict[str, Any]]:
+    """导入确认用例目标：快照原记录 → 清空 → 导入 → 按快照恢复。
+
+    request.param 是 (area_id, item_no)。
+    不假设目标数据一定不存在：每次都先查、再删，结束后恢复导入前状态。
+    """
+    area_id, item_no = request.param
+    db = module_db_client("fresh_produce_supplier_quotation")
+    snapshot = _snapshot_whitelist_target(db, area_id, item_no)
+    _clear_whitelist_target(db, area_id, item_no)
+
+    yield {"area_id": str(area_id), "item_no": str(item_no)}
+
+    _restore_whitelist_target(db, area_id, item_no, snapshot)
 
 
 @pytest.fixture
@@ -261,31 +290,3 @@ def cross_area_whitelist_pair(
         return
 
     pytest.skip("环境中没有跨区域同货号的启用记录")
-
-
-@pytest.fixture
-def import_confirm_existing_ids(
-    import_confirm_enabled,
-    module_db_client,
-    project_config,
-    import_confirm_payload: list[dict[str, Any]],
-) -> set[int]:
-    """记录导入前已存在的白名单 id，并在用例结束后删除本次新增行。"""
-    db = module_db_client("fresh_produce_supplier_quotation")
-    existing_ids = {
-        row["id"]
-        for row in fetch_whitelist_rows_by_items(db, import_confirm_payload)
-    }
-
-    yield existing_ids
-
-    if not is_enabled(
-        project_config.get("write_api.import_confirm.cleanup", True)
-    ):
-        return
-    for row in fetch_whitelist_rows_by_items(db, import_confirm_payload):
-        if row["id"] not in existing_ids:
-            db.execute(
-                "DELETE FROM non_win_item_whitelist WHERE id=%s",
-                (row["id"],),
-            )

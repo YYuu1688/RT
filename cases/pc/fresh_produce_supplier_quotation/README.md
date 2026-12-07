@@ -104,7 +104,13 @@ data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx # 流程用�
 
 ## 导入确认
 
-`importConfirm` 的单接口用例位于 `api/test_import_confirm.py` 的 `TestWhitelistImportConfirm`，使用与 `whitelist_import.xlsx` 预览结果一致的显式 payload，不调用 `importPreview`。
+`importConfirm` 的单接口用例位于 `api/test_import_confirm.py` 的 `TestWhitelistImportConfirm`，第一条是正常冒烟用例。
+
+- 数据：参数化 4 组「区域 + 货号」：华东 `4267689`、华北 `203149`、东北 `844771`、华南 `1001141`；华中暂无数据，暂不覆盖
+- 每条用例传单条 payload，不调用 `importPreview`
+- fixture 每次先查目标记录、快照并清空，结束后删除本次导入行并按快照恢复导入前状态，不假设数据一定不存在
+- 断言：`body.total=1`、`lineNo/areaId/itemNo` 回显、`verResult="导入成功"`；目标记录 0→1；全表/区域启用数 +1；新行 `status=1`；名称/分类/条线与 `items` 主数据一致
+- 不校验 `verStatus`、id、`create_id/update_id`、时间字段
 
 `importConfirm` 会写库，默认关闭：
 
@@ -112,13 +118,13 @@ data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx # 流程用�
 write_api:
   import_confirm:
     enabled: false
-    cleanup: true
 ```
 
 - `enabled: true` 才会执行写库用例
-- `cleanup: true` 会删除本次新增的记录
-- DB 断言：每个货号新增且仅新增 1 行、`status=1`，名称/分类/条线与 `items` 表一致
-- 重复导入、非法入参等分支断言待补充
+- 已覆盖：正常导入、入参结构、额外字段、类型宽松（itemNo/areaId）、缺货号/区域、货号不存在、非法区域、重复货号、幂等/并发、区域隔离、未登录、SQL 注入（itemNo）
+- 关键字段只校验区域和货号；verStatus/verResult/lineNo 等非关键字段不单独建用例
+- 区域与货号不匹配用例已移除，待后端确认后再决定是否恢复
+- 待确认：lineNo 重复、批量上限
 - 门店归属不在此用例校验：商品与门店无直接关系，门店由上游在出库强配产单时通过 `base_goods_delivery_point` 下发
 
 ## 删除
