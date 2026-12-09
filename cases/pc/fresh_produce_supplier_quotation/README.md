@@ -77,7 +77,7 @@ cases/pc/fresh_produce_supplier_quotation/
 | 删除白名单（单接口·软删，默认关闭） | `api/test_delete.py` | POST | `/portal/quote/whitelist/delete` |
 | 白名单 happy 流程：有数据 → 删 → 导 → 查（写库，默认关闭） | `flow/test_delete_import_query.py` | POST | `delete` → `importPreview` → `importConfirm` |
 
-列表用例校验接口契约并比对数据库 `total`；精准搜索用例做逐条字段比对。
+查询用例覆盖列表、分页、空结果、软删过滤、入参校验、未登录、SQL 注入；列表和精准搜索都与数据库 `total` / 明细比对。
 
 下载模板分两步：
 

@@ -262,7 +262,7 @@ python3 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest cases\pc\fresh_produce_supplier_quotation\api -m "not write_api" -s -v
 ```
 
-预期：底层单测 18 passed；白名单模块收集 76 tests；第 3 步执行 32 个只读用例。
+预期：底层单测 18 passed；白名单模块收集 106 tests；第 3 步执行 62 个只读用例。
 
 ## 常用命令
 

@@ -8,13 +8,14 @@
 
 ## 最近运行结果
 
-2026-12-07，`pytest cases/pc/fresh_produce_supplier_quotation/api -q`：
+2026-12-09，`pytest cases/pc/fresh_produce_supplier_quotation/api -q`：
 
 ```text
-75 passed
+105 passed
 ```
 
-- 用例构成：删除 22 个、导入确认 21 个、导入预览 29 个、查询/模板 3 个
+- 用例构成：删除 22 个、导入确认 21 个、导入预览 29 个、查询 32 个、模板 1 个
+- 查询覆盖列表、分页、空结果、软删过滤、入参校验、未登录、SQL 注入
 - 导入预览的异常文件只断言不导入内容、不写库，不校验状态码和文案
 - 导入确认已移除「区域与货号不匹配」用例（后端行为待重新确认）
 - 非关键字段（verStatus/verResult/lineNo）不单独建用例
@@ -51,8 +52,23 @@
 
 | 用例 | 传参 | 断言 | 执行条件 |
 |---|---|---|---|
-| `test_查询白名单列表` | `{"areaId":"1","pageNo":1,"pageSize":100}` | HTTP 200；`READ_LIST`；`rsCode=00000000`、`msg=Success`；`pageNo=1`、`pageSize=100`；`body.list` 非空；接口 `body.total` == DB `COUNT(*) WHERE area_id=1 AND status=1` | `smoke` |
-| `test_按商品编码查询白名单_数据库一致性` | `{"areaId":"1","itemNo":"4143235","pageNo":1,"pageSize":100}` | HTTP 200；`READ_LIST`；成功契约；接口 `total` == DB 条件计数；接口 `list` 与 DB 明细逐条比对：`id`、`areaId`、`itemNo`、`itemName`、`categoryName` 名称部分、`lineName=line_code-line_name` | `smoke` |
+| `test_查询白名单列表` | 动态分页区域，`pageNo=1,pageSize=100` | 200；`READ_LIST`；成功契约；`pageNo/pageSize` 回显；`total` == DB；`list` 非空且 `areaId` 一致 | `smoke` |
+| `test_按商品编码查询白名单_数据库一致性` | 动态启用区域+货号，`pageNo=1,pageSize=100` | `total` == DB 条件计数；`list` 与 DB 逐条比对 `id/areaId/itemNo/itemName/categoryName/lineName` | `smoke` |
+| `test_查询白名单分页` | 同一区域，`pageSize=10`；第 1 页、第 2 页、最后一页、超过最后一页 | `total` 每页一致；第 1/2 页无重复且 id 升序；最后一页条数正确；超过最后一页 `list=[]` | — |
+| `test_查询白名单正常分页大小` | `pageSize=10/20/100` | `total` == DB；`pageNo/pageSize` 回显；`list` 长度 == min(pageSize, total) | — |
+| `test_查询白名单空结果_货号不存在` | 区域 + `itemNo=999999999` | `total=0`、`list=[]` | — |
+| `test_查询白名单空结果_跨区域货号` | fixture 动态找「区域 A + 只属于区域 B 的货号」 | `total=0`、`list=[]`；找不到数据跳过 | — |
+| `test_查询白名单不返回软删记录` | `status=9` 的区域+货号 | `total=0`、`list=[]` | — |
+| `test_查询白名单非法区域` | `areaId=999/0/-1/空串` | 200 成功；`total=0`；`list=[]`；分页回显 | — |
+| `test_查询白名单分页参数校验` | `pageNo/pageSize=0/-1/1.5/"1"/0/-1/10000` | `total` == DB；`pageNo/pageSize` 按实际回显；`list` 长度符合 | — |
+| `test_查询白名单请求体非对象` | 无 body / null / 数组 / 字符串 / 数字 | HTTP 400；不能 500 | — |
+| `test_查询白名单额外字段` | 正常 body + `fakeField` | 200 成功；`total` == DB；未知字段被忽略 | — |
+| `test_查询白名单货号为空` | `itemNo=""` / `"   "` | 过滤被忽略；`total` == 区域 DB；`list` 正常 | — |
+| `test_查询白名单货号类型` | `itemNo=int` | 数字类型可查询，返回记录 `itemNo` 与货号一致 | — |
+| `test_查询白名单SQL注入` | `itemNo/areaId` 注入字符串 | 200 成功；`total=0`；无 500 | — |
+| `test_未登录查询白名单` | 无鉴权客户端 | 200 登录页 HTML 或 401/403 | — |
+
+> 查询是只读接口，所有用例都断言执行前后白名单启用数不变。
 
 #### 2.2 下载模板 `getTemplate`
 
