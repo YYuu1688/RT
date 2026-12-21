@@ -4,7 +4,7 @@
 > 每次新增、修改、删除用例，必须在同一次提交里同步更新本文件。
 > 维护规则见 `skills/module-interface-case-authoring/SKILL.md` 的「用例矩阵维护」。
 
-更新时间：2026-12-07
+更新时间：2026-12-14
 
 ## 最近运行结果
 
@@ -19,11 +19,18 @@
 - 导入预览的异常文件只断言不导入内容、不写库，不校验状态码和文案
 - 导入确认已移除「区域与货号不匹配」用例（后端行为待重新确认）
 - 非关键字段（verStatus/verResult/lineNo）不单独建用例
-- 其余用例均通过
+
+2026-12-14，`pytest cases/pc/wms -q`：
+
+```text
+2 passed, 1 skipped
+```
+
+- WMS 项目：PC 登录、查询出库订单商品信息通过；出库订单流程默认关闭（`write_api.wms_outbound_create.enabled=false`）
 
 ## 图例
 
-- 端：PC / PDA
+- 端：PC / PDA / WMS
 - 耗时分类：`READ_LIST`、`READ_DETAIL`、`WRITE_CREATE`、`WRITE_UPDATE`、`WRITE_BATCH`、`WRITE_CORE`
 - 执行条件：pytest 标记、配置开关、前置数据要求
 
@@ -180,6 +187,40 @@
 | 用例 | 传参 | 断言 | 执行条件 |
 |---|---|---|---|
 | `test_有数据_删除后导入再查询` | 华东（`area_id=1`）+ `3505095`；导入文件 `data/pc/fresh_produce_supplier_quotation/whitelist_flow_import.xlsx`；删除 `[id]`；查询 `{"areaId":"1","itemNo":"3505095"}`；确认导入传预览结果 | 每个接口 HTTP 200 + 对应耗时分类 + 成功契约；删除后查询 `total=0`、`list=[]`；DB 最新记录 `status=9`；预览 1 行且 `areaId/itemNo/verStatus=1/verResult` 正确；确认导入成功；导入后查询能定位到记录且 `itemName` 非空；DB 最新记录 `status=1`，名称/分类/条线与 `items` 主数据一致；查库次数 2 | `write_api.whitelist_flow.enabled=true`；`flow`、`write_api`、`destructive_write_api` |
+
+---
+
+## WMS（PC）
+
+### 1. WMS PC 登录
+
+接口：`POST /api/v1/sso/login/web`  
+文件：`cases/pc/wms/test_login.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `TestWmsLogin.test_WMS登录` | `wms.login.payload`：`username=13800000001`、`password=<md5>` | HTTP 200；`WRITE_CORE`；`code=200`、`message=操作成功`；`data.accessToken`、`data.refreshToken` 非空；`userInfo.username` 与入参一致 | `smoke` |
+
+### 2. 查询出库订单商品信息
+
+接口：`GET /api/dc/outbound/order/goods/{goodsCode}`  
+文件：`cases/pc/wms/api/test_outbound_order_goods.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `TestOutboundOrderGoods.test_查询出库订单商品信息` | `goodsCode=RTW914408`；鉴权 `Authorization: Bearer <accessToken>` | HTTP 200；`READ_DETAIL`；`code=200`、`message=操作成功`；`data.goodsCode=RTW914408`；`goodsName` 非空；`specs` 非空且字段完整；与 `rt_e_wms_common.base_goods` / `base_goods_spec` 比对 `goods_code/goods_name/temp_layer/goods_class/receive_unit`、`pack_spec/measurement_unit/is_du`（`packNum` 与 `pack_num` 不一致，暂不比对） | `smoke` |
+
+### 3. 流程：查询商品 → 创建出库订单 → 审核出库订单
+
+接口链路：`GET /api/dc/outbound/order/goods/{goodsCode}` → `POST /api/dc/outbound/order/create` → `POST /api/dc/outbound/order/audit/{orderNo}`  
+文件：`cases/pc/wms/flow/test_outbound_order_create.py`
+
+| 用例 | 传参 | 断言 | 执行条件 |
+|---|---|---|---|
+| `TestOutboundOrderCreateFlow.test_查询商品后创建出库订单` | 先查 `RTW914408` 商品信息；payload：`storeCode=1001`、`workMode=1`、`deliveryDate=今天`、`expiryDate=今天+5`、`ownerCode=8888`、`details=[goodsCode=RTW914408、goodsSpec/measureUnit 取商品接口真实值、tempLayer、goodsClass、goodsUnit=receiveUnit、planQty=10]` | 商品查询 HTTP 200 + `code=200`，且 `tempLayer`、`goodsClass` 非空（为空直接断言失败）；创建订单 HTTP 200；`WRITE_CREATE`；`code=200`、`message=操作成功`；返回订单号非空；DB（按 dcCode 映射库）：`ob_order_main` 的 `dc_code/store_code/owner_code/work_mode/delivery_date/expiry_date/remark/status=1`，`ob_order_detail` 明细字段与 payload 一致，订单数 +1，`ob_order_detail` 数量也 +1；随后轮询 `source_no`（总时长 5 分钟、每 15 秒一次），有值则通过，`status=6` 时 skip 并在原因中标明订单号，超时为空则失败；`source_no` 有值后调用 `POST /api/dc/outbound/order/audit/{orderNo}`，断言 HTTP 200 + 成功契约，DB 订单 `status=2` | `write_api.wms_outbound_create.enabled=true`；`flow`、`write_api`、`destructive_write_api` |
+
+> 该用例先调查询接口再调创建接口，属于流程测试；会写入真实出库单，没有清理接口，默认关闭。  
+> dcCode 与配送中心库映射：`8105 -> rt_e_wms_01`，`8106 -> rt_e_wms_02`（当前账号为 8106）。
 
 ---
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -417,6 +419,128 @@ def quote_file_client(project_config: Config) -> RequestClient:
 def api_client(pc_client: RequestClient) -> RequestClient:
     """兼容旧用例名：默认仍是 PC 客户端。"""
     return pc_client
+
+
+# ------------------------- WMS 项目 -------------------------
+
+
+def _wms_config(project_config: Config) -> dict[str, Any]:
+    value = project_config.get_env("wms", {}) or {}
+    if not isinstance(value, dict):
+        pytest.fail("wms 配置必须是对象", pytrace=False)
+    return value
+
+
+@pytest.fixture(scope="session")
+def wms_login_client(project_config: Config) -> RequestClient:
+    """WMS 登录客户端：使用 WMS 域名，不带 Authorization。"""
+    wms_cfg = _wms_config(project_config)
+    login_cfg = wms_cfg.get("login") or {}
+    base_url = str(
+        login_cfg.get("base_url") or wms_cfg.get("base_url") or ""
+    ).strip()
+    if not base_url:
+        pytest.skip("未配置 wms.base_url")
+    headers = login_cfg.get("headers") or wms_cfg.get("headers") or {}
+    return _build_request_client(
+        project_config,
+        base_url=base_url,
+        headers=headers,
+        timeout=wms_cfg.get("timeout"),
+        verify_ssl=wms_cfg.get("verify_ssl"),
+    )
+
+
+@pytest.fixture(scope="session")
+def wms_token(project_config: Config, wms_login_client: RequestClient) -> str:
+    """WMS 登录 token：调用 /api/v1/sso/login/web 获取。"""
+    wms_cfg = _wms_config(project_config)
+    login_cfg = wms_cfg.get("login") or {}
+    login_base = str(
+        login_cfg.get("base_url") or wms_cfg.get("base_url") or ""
+    )
+    token = _login(
+        project_config,
+        wms_login_client,
+        login_cfg,
+        default_base=login_base,
+        default_path="/api/v1/sso/login/web",
+    )
+    logger.info("WMS 登录成功")
+    return token
+
+
+@pytest.fixture(scope="session")
+def wms_client(project_config: Config, wms_token: str) -> RequestClient:
+    """WMS 业务客户端：已注入 Authorization: Bearer。"""
+    wms_cfg = _wms_config(project_config)
+    base_url = str(wms_cfg.get("base_url") or "").strip()
+    if not base_url:
+        pytest.skip("未配置 wms.base_url")
+    headers = wms_cfg.get("headers") or {}
+    client = _build_request_client(
+        project_config,
+        base_url=base_url,
+        headers=headers,
+        timeout=wms_cfg.get("timeout"),
+        verify_ssl=wms_cfg.get("verify_ssl"),
+    )
+    _apply_auth_header(wms_cfg, client, wms_token)
+    return client
+
+
+@pytest.fixture
+def wms_outbound_create_enabled(project_config: Config) -> None:
+    """WMS 创建出库订单默认关闭，避免普通回归产生真实订单数据。"""
+    if not _as_bool(
+        project_config.get("write_api.wms_outbound_create.enabled", False)
+    ):
+        pytest.skip(
+            "未启用 write_api.wms_outbound_create.enabled，跳过创建订单用例"
+        )
+
+
+def _wms_jwt_claims(token: str) -> dict[str, Any]:
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return json.loads(base64.urlsafe_b64decode(payload))
+    except Exception:
+        pytest.fail("WMS token 不是合法 JWT，无法解析 dcCode", pytrace=False)
+
+
+@pytest.fixture(scope="session")
+def wms_dc_code(wms_token: str) -> str:
+    """从 WMS accessToken 解析 dcCode。"""
+    claims = _wms_jwt_claims(wms_token)
+    dc_code = claims.get("dcCode")
+    if not dc_code:
+        pytest.skip("WMS token 中没有 dcCode")
+    return str(dc_code)
+
+
+@pytest.fixture(scope="session")
+def wms_dc_db_name(project_config: Config, wms_dc_code: str) -> str:
+    """按 dcCode 查配送中心库名：8105 -> rt_e_wms_01，8106 -> rt_e_wms_02。"""
+    mapping = project_config.get_env("wms.dc_db_mapping", {}) or {}
+    db_name = mapping.get(wms_dc_code)
+    if not db_name and wms_dc_code.isdigit():
+        db_name = mapping.get(int(wms_dc_code))
+    if not db_name:
+        pytest.skip(f"未配置 dcCode={wms_dc_code} 对应的 WMS 配送中心库")
+    return str(db_name)
+
+
+@pytest.fixture(scope="session")
+def wms_dc_db(module_db_client, wms_dc_db_name: str):
+    """WMS 配送中心库客户端，按当前账号 dcCode 映射。"""
+    return module_db_client(wms_dc_db_name)
+
+
+@pytest.fixture(scope="session")
+def wms_common_db(module_db_client):
+    """WMS 公共库客户端，用于商品主数据校验。"""
+    return module_db_client("rt_e_wms_common")
 
 
 # ------------------------- PDA 模块 -------------------------

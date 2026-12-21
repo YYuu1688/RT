@@ -92,15 +92,17 @@ write_api:
 
 ## 鉴权模型
 
-项目按 **PC / PDA** 两个模块拆分，各自独立域名和登录方式：
+项目按 **PC / PDA / WMS** 三个项目拆分，各自独立域名和登录方式：
 
 | 模块 | 客户端 fixture | 登录接口 | token 使用 |
 |---|---|---|---|
 | PC | `pc_client` / `pc_token` | `POST http://sso.beta1.fn/openapi/ssoLogin` | `Authorization: <token>` + Cookie `s98r5h2s6v1m37o` |
 | PDA | `pda_client` / `pda_token` | 不调用登录，直接读取 `pda.token` | 请求体 `token` 字段 |
+| WMS | `wms_client` / `wms_token` | `POST http://rt-e-wms-web-server.beta1.fn/api/v1/sso/login/web` | `Authorization: Bearer <accessToken>` |
 
 - PC 登录入参：`pc.login.payload`；角色在 `pc.roles` 下配置静态 token、payload 或账号密码。
 - PDA 登录入参：`pda.login.payload`；登录未返回 token 时使用 `pda.token` 兜底。
+- WMS 登录入参：`wms.login.payload`，`username` + MD5 形式的 `password`。
 - `api_client` 是 `pc_client` 的兼容别名。
 
 可用 fixture：
@@ -109,6 +111,7 @@ write_api:
 |---|---|
 | `pc_client` / `pc_token` | PC 端客户端 / token |
 | `pda_client` / `pda_token` | PDA 端客户端 / token |
+| `wms_client` / `wms_token` | WMS 业务客户端 / token |
 | `api_client` | PC 客户端别名 |
 | `role_token("admin")` | PC 角色 token |
 | `role_client("admin")` | PC 角色独立客户端 |
