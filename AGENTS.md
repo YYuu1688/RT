@@ -27,6 +27,31 @@
 - 新增或修改接口时，同步维护对应 `cases/` 用例。
 - 新增、修改或删除用例时，同步维护项目根目录的 `CASE_MATRIX.md`（端/模块/接口/用例/传参/断言）。
 - 响应契约变化时，优先调整 `config/config.yaml` 的 `response` 配置，不在断言里写死字段名。
+- 需要登录外部平台或触发 Job/异步任务时，遵循 [skills/module-interface-case-authoring/SKILL.md](skills/module-interface-case-authoring/SKILL.md) 的「外部平台与异步 Job 流程用例」：一次性字段动态提取、Session 维护 Cookie、Job 映射在代码/配置/文档三处同步。
+
+## 配置与凭据
+
+- `config/config.yaml`、`config/databases.yaml` 只在本地维护，不提交仓库；Jenkins 通过 Secret File 注入。
+- 新增或修改环境地址、账号密码、数据库、Job 映射等配置时，同步更新本地配置、Jenkins Secret File 和相关文档。
+- 账号密码、Token 等敏感信息不得写进用例源码或日志；请求体中的敏感字段必须由 `RequestClient` 脱敏。
+
+## 外部平台与异步 Job 断言
+
+- Job 触发接口只断言触发成功，执行结果通过 DB 或其他接口轮询验证。
+- 断言只针对本次创建的业务对象（按唯一业务号查询），批量 Job 场景不做全表数量比对。
+- 状态断言使用业务确认后的合法集合；多条记录不断言条数，断言汇总值；期望数量从 DB/接口动态取，不写死。
+- Job 后的断言需逐条与业务确认，先覆盖正常场景，异常分支单独补充。
+
+## WMS 项目维护要点
+
+- 详细说明见 `cases/pc/wms/README.md`，用例矩阵见 `CASE_MATRIX.md` 的「WMS（PC）」章节。
+- 配置节点：`environments.<env>.wms`（业务地址、登录入参、`dc_db_mapping`）；调度平台配置 `environments.<env>.flygear`（CAS 登录、`jobs` 映射）。本地改完必须同步 Jenkins Secret File。
+- 认证：`POST /api/v1/sso/login/web`（`username` + MD5 `password`）返回 `data.accessToken`，业务请求使用 `Authorization: Bearer <accessToken>`。
+- 数据库：`rt_e_wms_common`（`base_goods`、`base_goods_spec`）；`rt_e_wms_01` / `rt_e_wms_02`（`ob_order_main`、`ob_order_detail`、`ob_order_detail_reserve`）。token 中 `dcCode` 映射：`8105 -> rt_e_wms_01`、`8106 -> rt_e_wms_02`。
+- 核心 fixture：`wms_token`、`wms_client`、`wms_dc_code`、`wms_dc_db`、`wms_common_db`、`wms_outbound_create_enabled`、`flygear_interface`、`flygear_stock_allocate_job`。
+- 出库订单流程：查询商品 → 创建订单 → 轮询 `source_no`（5 分钟/15 秒，`status=6` skip）→ 审核 `status=2` → 触发 Flygear Job `15238`「统配预占库存」→ 轮询主表 `status in (3, 4)`、明细 `alloc_status=3`，并校验预占主表 `ob_order_detail_reserve` 汇总预占数量等于 `plan_qty`。
+- 写开关：`write_api.wms_outbound_create.enabled`，默认关闭；开启会创建真实出库单并触发真实 Job，没有清理接口。
+- 调度平台（FLY-GEAR）：CAS 登录页动态提取一次性 `execution`，Cookie 由同一 Session 维护；Job 映射 `15238 -> 统配预占库存` 同时维护在 `interface/pc/wms/flygear_interface.py` 的 `JOB_NAME_BY_ID`、`flygear.jobs` 配置和文档中。
 
 ## 断言规范
 
