@@ -58,3 +58,24 @@ def test_request_client_merges_default_headers_and_redacts_token_fields() -> Non
     assert client.trace_log[0]["响应体"]["data"]["x-token"] == "***"
     assert client.trace_log[0]["响应体"]["data"]["session_token"] == "***"
     assert client.trace_log[0]["响应体"]["data"]["name"] == "保留字段"
+
+
+@pytest.mark.unit
+def test_request_client_redacts_form_encoded_password_body() -> None:
+    session = FakeSession(json_response({"code": 200}))
+    client = RequestClient(base_url="https://sso.test", session=session)
+
+    client.post(
+        "/login",
+        raw_body="username=demo&password=secret123&execution=abc",
+    )
+
+    assert client.trace_log[0]["请求体"] == {
+        "username": "demo",
+        "password": "***",
+        "execution": "abc",
+    }
+    assert "secret123" not in json.dumps(
+        client.trace_log[0],
+        ensure_ascii=False,
+    )

@@ -80,6 +80,8 @@ write_api:
     enabled: false
   whitelist_flow:
     enabled: false
+  wms_outbound_create:
+    enabled: false
 ```
 
 `delete` 用例由 fixture 自造数据并恢复，不设开关；需要时用 `-m "not destructive_write_api"` 排除。
@@ -103,6 +105,7 @@ write_api:
 - PC 登录入参：`pc.login.payload`；角色在 `pc.roles` 下配置静态 token、payload 或账号密码。
 - PDA 登录入参：`pda.login.payload`；登录未返回 token 时使用 `pda.token` 兜底。
 - WMS 登录入参：`wms.login.payload`，`username` + MD5 形式的 `password`。
+- 调度平台（FLY-GEAR）：`flygear.login` 配置 CAS 登录页与账号密码；`flygear.jobs` 维护 Job 映射（`15238` = 统配预占库存）；`execution` 从登录页动态提取，Cookie 由 Session 维护。
 - `api_client` 是 `pc_client` 的兼容别名。
 
 可用 fixture：
@@ -112,6 +115,8 @@ write_api:
 | `pc_client` / `pc_token` | PC 端客户端 / token |
 | `pda_client` / `pda_token` | PDA 端客户端 / token |
 | `wms_client` / `wms_token` | WMS 业务客户端 / token |
+| `flygear_client` / `flygear_interface` | 调度平台客户端 / 登录后的接口对象 |
+| `flygear_job_mapping` / `flygear_stock_allocate_job` | 调度平台 Job 映射 / 统配预占库存 Job |
 | `api_client` | PC 客户端别名 |
 | `role_token("admin")` | PC 角色 token |
 | `role_client("admin")` | PC 角色独立客户端 |
@@ -248,6 +253,8 @@ python3 -m venv .venv
 - PDA 登录入参：`pda.login.payload`；兜底 token：`pda.token`
 - PC 模块地址：`pc.modules.<module>.base_url`；默认模块：`pc.default_module`
 - PDA 地址：`pda.base_url`
+- WMS 配置：`wms.*`（业务地址、登录入参、`dc_db_mapping`、token 前缀 `Bearer `）
+- 调度平台配置：`flygear.*`（FLY-GEAR 地址、CAS 登录入参、`jobs` 映射）
 - 超时与证书：`pc.timeout` / `pc.verify_ssl`、`pda.timeout` / `pda.verify_ssl`
 
 `config/config.yaml` 是唯一的本地配置文件，已在 `.gitignore` 中，避免误提交。

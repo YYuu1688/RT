@@ -9,6 +9,8 @@ from core.assertion import ApiAssert
 from core.performance import ApiCategory, assert_response_time_from_response
 from fixtures.wms_db_helpers import (
     fetch_outbound_order,
+    fetch_outbound_reservations,
+    wait_outbound_order_allocated,
     wait_outbound_order_source_no,
 )
 from interface.pc.wms.outbound_order_goods_interface import (
@@ -23,9 +25,11 @@ from interface.pc.wms.outbound_order_interface import OutboundOrderInterface
 @pytest.mark.destructive_write_api
 class TestOutboundOrderCreateFlow:
     @allure.title(
-        "WMS·出库订单流程：查询商品 → 创建出库订单 "
+        "WMS·出库订单流程：查询商品 → 创建出库订单 → 审核 → 触发统配预占库存 Job "
         "GET /api/dc/outbound/order/goods/{goodsCode} → "
-        "POST /api/dc/outbound/order/create"
+        "POST /api/dc/outbound/order/create → "
+        "POST /api/dc/outbound/order/audit/{orderNo} → "
+        "POST /jobinfo/trigger（15238 统配预占库存）"
     )
     def test_查询商品后创建出库订单(
         self,
@@ -34,6 +38,8 @@ class TestOutboundOrderCreateFlow:
         wms_dc_code,
         project_config,
         wms_outbound_create_enabled,
+        flygear_interface,
+        flygear_stock_allocate_job,
     ) -> None:
         goods_code = "RTW914408"
 
@@ -156,4 +162,83 @@ class TestOutboundOrderCreateFlow:
         assert int(audited_main["status"]) == 2, (
             f"审核后订单状态应为 2：order_no={order_no}，"
             f"实际 status={audited_main['status']}"
+        )
+
+        # 审核后订单流转：手动触发调度平台 Job（15238 统配预占库存），
+        # 推进库存预占，轮询 DB 直到主表 status=3、明细 alloc_status=3
+        job_id = flygear_stock_allocate_job["id"]
+        job_name = flygear_stock_allocate_job["name"]
+        trigger_response = flygear_interface.trigger_job(job_id)
+        ApiAssert.status_code(trigger_response, 200)
+        assert_response_time_from_response(
+            trigger_response,
+            ApiCategory.WRITE_UPDATE,
+        )
+        trigger_body = trigger_response.json()
+        assert trigger_body.get("code") == 200, (
+            f"触发调度平台 Job 失败：{job_name}（id={job_id}），"
+            f"响应：{trigger_response.text}"
+        )
+
+        allocated_main, allocated_details = wait_outbound_order_allocated(
+            wms_dc_db,
+            order_no,
+            timeout_seconds=120,
+            interval_seconds=3,
+        )
+        assert allocated_main is not None, f"预占库存后未查到订单：{order_no}"
+        # 预占完成后主表进入分拣中（3）；若期间波次 Job 已推进则为 4
+        assert int(allocated_main["status"]) in (3, 4), (
+            f"预占库存后订单状态应为 3（分拣中）或 4：order_no={order_no}，"
+            f"实际 status={allocated_main['status']}"
+        )
+        # 当前一条订单只会有一条明细
+        assert len(allocated_details) == 1, (
+            f"预占库存后订单明细应为 1 条，实际 {len(allocated_details)} 条"
+        )
+        allocated_detail = allocated_details[0]
+        plan_qty = float(allocated_detail["plan_qty"])
+        assert int(allocated_detail["alloc_status"]) == 3, (
+            f"明细预占状态应为 3：order_no={order_no}，"
+            f"实际 alloc_status={allocated_detail['alloc_status']}"
+        )
+        assert float(allocated_detail["allocated_qty"]) == plan_qty, (
+            f"预占数量应等于订单计划数量：order_no={order_no}，"
+            f"allocated_qty={allocated_detail['allocated_qty']}，"
+            f"plan_qty={allocated_detail['plan_qty']}"
+        )
+        assert float(allocated_detail["short_qty"]) == 0, (
+            f"预占不应产生缺货数量：order_no={order_no}，"
+            f"short_qty={allocated_detail['short_qty']}"
+        )
+
+        # 预占库存主表：同一订单命中多个库存点时会拆成多条记录，
+        # 不断言记录条数，只断言汇总预占数量等于订单计划数量
+        reservations = fetch_outbound_reservations(
+            wms_dc_db,
+            order_no,
+            goods_code=expected["goodsCode"],
+        )
+        assert reservations, (
+            f"Job 预占库存未生成 ob_order_detail_reserve 记录："
+            f"order_no={order_no}"
+        )
+        reserved_qty = sum(
+            float(row["reserve_qty"]) for row in reservations
+        )
+        assert reserved_qty == plan_qty, (
+            f"预占库存合计应等于订单计划数量：order_no={order_no}，"
+            f"reserve_qty合计={reserved_qty}，plan_qty={plan_qty}"
+        )
+        # reserve_status 枚举（表字段注释）：
+        # 1-预占 2-已生成波次 3-部分释放
+        # 4-全部释放(占用=拣货+释放量) 5-待释放
+        # 触发 15238 后正常为 1；若期间波次 Job 15239 已执行则变为 2
+        reserve_statuses = {
+            int(row["reserve_status"]) for row in reservations
+        }
+        assert reserve_statuses <= {1, 2}, (
+            f"预占库存状态应为 1-预占 或 2-已生成波次："
+            f"order_no={order_no}，"
+            f"实际 reserve_status={sorted(reserve_statuses)}"
         )

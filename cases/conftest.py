@@ -25,6 +25,7 @@ from interface.pc.auth_interface import AuthInterface
 from interface.pc.fresh_produce_supplier_quotation.whitelist_interface import (
     WhitelistInterface,
 )
+from interface.pc.wms.flygear_interface import FlygearInterface, JOB_NAME_BY_ID
 from interface.pda.position_interface import PdaInterface
 
 SUPER_ADMIN_USERNAME_ENV = "SUPER_ADMIN_USERNAME"
@@ -541,6 +542,86 @@ def wms_dc_db(module_db_client, wms_dc_db_name: str):
 def wms_common_db(module_db_client):
     """WMS 公共库客户端，用于商品主数据校验。"""
     return module_db_client("rt_e_wms_common")
+
+
+def _flygear_config(project_config: Config) -> dict[str, Any]:
+    value = project_config.get_env("flygear", {}) or {}
+    if not isinstance(value, dict):
+        pytest.fail("flygear 配置必须是对象", pytrace=False)
+    return value
+
+
+@pytest.fixture(scope="session")
+def flygear_client(project_config: Config) -> RequestClient:
+    """调度平台客户端（FLY-GEAR）；Cookie 由同一个 Session 自动维护。"""
+    flygear_cfg = _flygear_config(project_config)
+    base_url = str(flygear_cfg.get("base_url") or "").strip()
+    if not base_url:
+        pytest.skip("未配置 flygear.base_url")
+    return _build_request_client(
+        project_config,
+        base_url=base_url,
+        headers=flygear_cfg.get("headers") or {},
+        timeout=flygear_cfg.get("timeout"),
+        verify_ssl=flygear_cfg.get("verify_ssl"),
+    )
+
+
+@pytest.fixture(scope="session")
+def flygear_job_mapping(project_config: Config) -> dict[str, str]:
+    """调度平台 Job 映射：job_id -> Job 名称（配置优先，代码维护值兜底）。"""
+    flygear_cfg = _flygear_config(project_config)
+    mapping = {
+        str(job_id): str(name)
+        for job_id, name in (flygear_cfg.get("jobs") or {}).items()
+    }
+    for job_id, name in JOB_NAME_BY_ID.items():
+        mapping.setdefault(job_id, name)
+    return mapping
+
+
+@pytest.fixture(scope="session")
+def flygear_stock_allocate_job(
+    flygear_job_mapping: dict[str, str],
+) -> dict[str, str]:
+    """审核后推进订单流转的 Job：统配预占库存（15238）。"""
+    target_name = "统配预占库存"
+    for job_id, name in flygear_job_mapping.items():
+        if name == target_name:
+            return {"id": job_id, "name": name}
+    pytest.fail(
+        f"未维护调度平台 Job 映射：{target_name}",
+        pytrace=False,
+    )
+
+
+@pytest.fixture
+def flygear_interface(
+    project_config: Config,
+    flygear_client: RequestClient,
+    wms_outbound_create_enabled,
+) -> FlygearInterface:
+    """调度平台接口对象：CAS 登录一次，后续触发 Job 复用登录态。
+
+    依赖 wms_outbound_create_enabled，保证写流程关闭时不执行登录。
+    """
+    flygear_cfg = _flygear_config(project_config)
+    login_cfg = flygear_cfg.get("login") or {}
+    if not login_cfg.get("base_url") or not login_cfg.get("payload"):
+        pytest.skip("未配置 flygear.login")
+    interface = FlygearInterface(flygear_client, project_config)
+    response = interface.login(login_cfg)
+    assert response.status_code == 200, (
+        f"调度平台登录失败：HTTP {response.status_code}"
+    )
+    expected_prefix = (
+        str(flygear_cfg.get("base_url") or "").rstrip("/") + "/"
+    )
+    assert response.url.startswith(expected_prefix), (
+        f"调度平台登录未跳转回业务页：{response.url}"
+    )
+    logger.info("Flygear 调度平台登录成功")
+    return interface
 
 
 # ------------------------- PDA 模块 -------------------------

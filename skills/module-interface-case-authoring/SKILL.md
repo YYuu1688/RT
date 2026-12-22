@@ -237,6 +237,46 @@ SQL 只打印语句时，把 `logging.level` 调成 `DEBUG` 可以看到参数�
 - 超过理想值但未超上限：WARN 日志，不阻断
 - 深度分页、冷启动：传 `multiplier` 和 `scenario`，不要直接改全局阈值
 
+## 8.6 外部平台与异步 Job 流程用例
+
+适用于：流程中需要登录另一个平台触发 Job/任务，或接口只负责发起异步任务，真正结果要通过数据库/其他接口轮询确认的场景（不同系统、不同接口均可借鉴）。
+
+### 外部平台登录（CAS/SSO/表单登录）
+
+- 先只读探查再写代码：GET 登录页看表单字段、Cookie、是否有验证码；查看页面 JS 确认实际接口路径与参数。探测阶段不要触发真实任务
+- 一次性字段（如 CAS 的 `execution`、CSRF token）每次从登录页响应动态提取，不要写死 curl 里的 `execution` 或 Cookie
+- 使用同一个 `requests.Session` 保存 Cookie（`JSESSIONID`/`TGC` 等），自动跟随 302/ticket 重定向完成跨域名登录，不手动拼 Cookie
+- 登录成功判据：最终响应 URL 回到业务域名（或出现登录后页面特征），不能只看 HTTP 200——CAS 登录失败也可能返回 200 停在登录页
+- 账号密码等敏感信息只放本地 `config.yaml` 和 Jenkins Secret File，不提交仓库；表单明文密码需确保 `RequestClient` 对 `application/x-www-form-urlencoded` 请求体做字段脱敏
+- 登录 fixture 依赖对应写开关（如 `wms_outbound_create_enabled`），避免写流程关闭时仍发起登录
+- 参考实现：`interface/pc/wms/flygear_interface.py` 的 `FlygearInterface.login()` / `extract_execution()`
+
+### 触发外部调度平台 Job
+
+- 触发接口路径和参数维护在 Interface 类常量中，不写进 YAML
+- Job ID ↔ 业务名称映射同时维护在：代码常量（兜底与按名称反查）、`config.yaml`（按环境覆盖）、`README.md`/`CASE_MATRIX.md`；用例按名称获取 Job ID，不写死数字
+- 触发接口只断言“触发成功”（HTTP 200 + 业务码 + 响应时间）；Job 内部执行结果必须通过 DB 或其他接口轮询断言
+- 触发 Job 属于写操作：放在 `flow/`，加 `write_api`/`destructive_write_api` 标记和配置开关
+- 参考实现：`FlygearInterface.trigger_job()`；`cases/conftest.py` 的 `flygear_job_mapping` / `flygear_stock_allocate_job`
+
+### 批量/异步 Job 执行后的断言
+
+- Job 往往批量处理多条业务数据：断言只针对本次创建的对象（`WHERE order_no = 本次单号` 等唯一业务号），**不做全表数量前后比对**，也不写“不影响其他对象”这类断言
+- 状态断言使用业务确认后的合法集合：执行期间订单可能被其他定时 Job 继续推进。例如 WMS 预占库存后主表 `status` 允许 `3`（分拣中）或 `4`（波次已推进）；预占表 `reserve_status` 允许 `1`（预占）或 `2`（已生成波次）
+- 多条记录不断言条数：同一订单/明细命中多个库存点会拆成多条记录，断言汇总数量（`SUM(reserve_qty) == 订单 plan_qty`）和每条记录的状态合法集合，不断言 `COUNT(*) == N`
+- 数量不要写死：期望值从 DB 字段（如明细 `plan_qty`）或接口返回动态取，避免换商品、换数量后用例失效
+- 状态枚举以数据库字段注释为准（`information_schema.columns.column_comment` / `SHOW FULL COLUMNS`），把枚举含义写进代码注释与文档，再断言合法值集合
+- 每条 Job 后断言需与业务确认：异常分支很多（库存不足、部分预占、并发定时任务等），不能凭经验写死；先确认当前只覆盖正常场景，异常分支后续单独补充
+- 轮询要有明确的超时时间、间隔、特殊状态处理（如 `status=6` skip）和超时日志（带最后状态）；超时要为批量处理留余量
+- 异步查询封装在 `fixtures/*_db_helpers.py`（`fetch_*` / `wait_*`），用例只负责调用与断言
+- 与“删除/新增单接口用例默认全表数量前后比对”规则区分：外部批量 Job 不适用全表比对，按唯一业务号校验
+
+### 参考实现（WMS）
+
+- `interface/pc/wms/flygear_interface.py`：CAS 登录动态提取 `execution` + 触发 Job
+- `cases/pc/wms/flow/test_outbound_order_create.py`：审核 → 触发 15238 统配预占库存 → 轮询 DB → 主表/明细/预占表断言
+- `fixtures/wms_db_helpers.py`：`fetch_outbound_reservations()`、`wait_outbound_order_allocated()`
+
 ## 9. 验收清单
 
 - [ ] 模块名在 cases/interface/config/contracts 四处一致
@@ -248,6 +288,9 @@ SQL 只打印语句时，把 `logging.level` 调成 `DEBUG` 可以看到参数�
 - [ ] 字段转换（拼接、编码映射、缺失字段）有明确处理
 - [ ] 契约 JSON 已添加，`base_url_env` 正确
 - [ ] 已按接口分类添加响应时间断言（见 `response-time-assertion` skill）
+- [ ] 外部平台登录：一次性字段动态提取、Session 保持 Cookie、最终 URL 回到业务域名、密码已脱敏
+- [ ] 异步 Job 断言：只针对本次业务对象，状态用合法集合，多条记录用汇总不断言条数，数量动态取
+- [ ] 外部平台 Job 映射在代码常量、配置、文档三处同步维护
 - [ ] 用例能真实跑通，日志能看到请求和 SQL
 - [ ] 必要注释已写，简单代码不堆注释
 
@@ -263,3 +306,8 @@ SQL 只打印语句时，把 `logging.level` 调成 `DEBUG` 可以看到参数�
 | 条线名对不上 | 接口拼接了 code-name | 数据库 `line_code + "-" + line_name` 后再比 |
 | SQL 看不到结果 | 日志级别是 INFO | 改 `logging.level: DEBUG` |
 | 响应耗时偶发超限 | 冷启动或深度分页 | 用 `multiplier` + `scenario`，不要直接放宽全局阈值 |
+| 外部平台登录返回 200 但仍停在登录页 | 登录失败或一次性 `execution` 过期 | 每次重新 GET 登录页解析 `execution`，断言最终 URL 回到业务域名 |
+| 请求日志出现明文密码 | 表单 `x-www-form-urlencoded` 请求体未脱敏 | 更新 `RequestClient._redact_body()` 对表单字段脱敏，并补单元测试 |
+| Job 后 `COUNT(*) == 1` 断言失败 | 多库存点/分片导致记录拆成多条 | 不断言条数，改断言 `SUM(...)` 等汇总值 |
+| 等 `status == 3` 超时失败 | 期间其他定时 Job 把状态推进到 4 | 断言和轮询条件放宽为业务确认后的合法状态集合 |
+| Job 后全表数量比对波动 | 批量 Job 同时处理了其他对象 | 只按本次唯一业务号查询断言，不做全表比对 |

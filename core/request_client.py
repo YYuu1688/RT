@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import parse_qsl, urljoin
 
 import requests
 import urllib3
@@ -387,7 +387,17 @@ class RequestClient:
             try:
                 parsed = json.loads(body)
             except ValueError:
-                return body
+                # 表单编码（application/x-www-form-urlencoded）按字段脱敏，
+                # 避免密码等敏感字段以原文进入日志
+                if "=" not in body:
+                    return body
+                pairs = parse_qsl(body, keep_blank_values=True)
+                if not pairs:
+                    return body
+                return {
+                    key: "***" if key.lower() in SENSITIVE_BODY_FIELDS else value
+                    for key, value in pairs
+                }
             if isinstance(parsed, str):
                 return parsed
             return self._redact_body(parsed)
