@@ -104,7 +104,7 @@ write_api:
 
 - PC 登录入参：`pc.login.payload`；角色在 `pc.roles` 下配置静态 token、payload 或账号密码。
 - PDA 登录入参：`pda.login.payload`；登录未返回 token 时使用 `pda.token` 兜底。
-- WMS 登录入参：`wms.login.payload`，`username` + MD5 形式的 `password`。
+- WMS 登录入参：`wms.login.payload`，`username` + MD5 形式的 `password`；`wms.login.switch_dc_code` 可固定测试使用的配送中心（如 `8106`），登录后 `dcCode` 不一致时自动调用 `/api/v1/sso/switch` 切换。
 - 调度平台（FLY-GEAR）：`flygear.login` 配置 CAS 登录页与账号密码；`flygear.jobs` 维护 Job 映射（`15238` = 统配预占库存）；`execution` 从登录页动态提取，Cookie 由 Session 维护。
 - `api_client` 是 `pc_client` 的兼容别名。
 

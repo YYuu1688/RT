@@ -48,6 +48,7 @@
 - 配置节点：`environments.<env>.wms`（业务地址、登录入参、`dc_db_mapping`）；调度平台配置 `environments.<env>.flygear`（CAS 登录、`jobs` 映射）。本地改完必须同步 Jenkins Secret File。
 - 认证：`POST /api/v1/sso/login/web`（`username` + MD5 `password`）返回 `data.accessToken`，业务请求使用 `Authorization: Bearer <accessToken>`。
 - 数据库：`rt_e_wms_common`（`base_goods`、`base_goods_spec`）；`rt_e_wms_01` / `rt_e_wms_02`（`ob_order_main`、`ob_order_detail`、`ob_order_detail_reserve`）。token 中 `dcCode` 映射：`8105 -> rt_e_wms_01`、`8106 -> rt_e_wms_02`。
+- 测试固定使用 8106 配送中心：`wms.login.switch_dc_code: "8106"`，登录后 token 的 `dcCode` 不是 8106 时，`wms_token` fixture 会自动调用 `POST /api/v1/sso/switch` 切换，避免账号 `last_dc_code` 变化导致用例跑到其他配送中心。
 - 核心 fixture：`wms_token`、`wms_client`、`wms_dc_code`、`wms_dc_db`、`wms_common_db`、`wms_outbound_create_enabled`、`flygear_interface`、`flygear_stock_allocate_job`。
 - 出库订单流程：查询商品 → 创建订单 → 轮询 `source_no`（5 分钟/15 秒，`status=6` skip）→ 审核 `status=2` → 触发 Flygear Job `15238`「统配预占库存」→ 轮询主表 `status in (3, 4)`、明细 `alloc_status=3`，并校验预占主表 `ob_order_detail_reserve` 汇总预占数量等于 `plan_qty`。
 - 写开关：`write_api.wms_outbound_create.enabled`，默认关闭；开启会创建真实出库单并触发真实 Job，没有清理接口。

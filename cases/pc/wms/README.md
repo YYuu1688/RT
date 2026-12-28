@@ -32,6 +32,7 @@ wms:
     payload:
       username: "13800000001"
       password: "<md5>"
+    switch_dc_code: "8106"   # 登录后自动切换到 8106 配送中心
     code_field: "code"
     success_codes: [200]
     token_paths: ["data.accessToken"]
@@ -42,10 +43,11 @@ wms:
 | 库 | 用途 | 表 |
 |---|---|---|
 | `rt_e_wms_common` | 商品主数据（查询接口） | `base_goods`、`base_goods_spec` |
-| `rt_e_wms_01` | 配送中心库（dcCode=8105） | `ob_order_main`、`ob_order_detail` |
-| `rt_e_wms_02` | 配送中心库（dcCode=8106，当前账号） | `ob_order_main`、`ob_order_detail` |
+| `rt_e_wms_01` | 配送中心库（dcCode=8105） | `ob_order_main`、`ob_order_detail`、`ob_order_detail_reserve` |
+| `rt_e_wms_02` | 配送中心库（dcCode=8106，当前账号） | `ob_order_main`、`ob_order_detail`、`ob_order_detail_reserve` |
 
 - token 里解析 `dcCode`，按 `wms.dc_db_mapping` 选择配送中心库
+- 测试固定使用 8106 配送中心：`wms.login.switch_dc_code: "8106"`，登录后若 token 的 `dcCode` 不是 8106，`wms_token` fixture 会自动调用 `POST /api/v1/sso/switch`（`{"terminal":"dc","dcCode":"8106"}`）换取新 token
 - fixture：`wms_common_db`、`wms_dc_code`、`wms_dc_db_name`、`wms_dc_db`
 - 商品查询：接口字段与 `base_goods` / `base_goods_spec` 比对；接口 `packNum` 与 `base_goods_spec.pack_num` 不一致，暂不比对
 - 出库订单流程：`ob_order_main` / `ob_order_detail` 字段与入参一致、主表/明细表数量各 +1；创建成功后 `status=1`

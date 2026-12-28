@@ -25,6 +25,7 @@ from interface.pc.auth_interface import AuthInterface
 from interface.pc.fresh_produce_supplier_quotation.whitelist_interface import (
     WhitelistInterface,
 )
+from interface.pc.wms.auth_interface import WmsAuthInterface
 from interface.pc.wms.flygear_interface import FlygearInterface, JOB_NAME_BY_ID
 from interface.pda.position_interface import PdaInterface
 
@@ -454,7 +455,11 @@ def wms_login_client(project_config: Config) -> RequestClient:
 
 @pytest.fixture(scope="session")
 def wms_token(project_config: Config, wms_login_client: RequestClient) -> str:
-    """WMS 登录 token：调用 /api/v1/sso/login/web 获取。"""
+    """WMS 登录 token：调用 /api/v1/sso/login/web 获取。
+
+    若配置了 wms.login.switch_dc_code 且 token 的 dcCode 不一致，
+    则调用 /api/v1/sso/switch 切换到目标配送中心后使用新 accessToken。
+    """
     wms_cfg = _wms_config(project_config)
     login_cfg = wms_cfg.get("login") or {}
     login_base = str(
@@ -467,6 +472,36 @@ def wms_token(project_config: Config, wms_login_client: RequestClient) -> str:
         default_base=login_base,
         default_path="/api/v1/sso/login/web",
     )
+
+    target_dc = str(login_cfg.get("switch_dc_code") or "").strip()
+    if target_dc:
+        current_dc = str(_wms_jwt_claims(token).get("dcCode") or "")
+        if current_dc != target_dc:
+            logger.info(
+                "WMS 登录 dcCode={} 与目标 {} 不一致，切换配送中心",
+                current_dc,
+                target_dc,
+            )
+            auth_interface = WmsAuthInterface(
+                wms_login_client,
+                project_config,
+            )
+            switch_response = auth_interface.switch_dc(target_dc, token)
+            ApiAssert.status_code(switch_response, 200)
+            ApiAssert.business_code(switch_response)
+            ApiAssert.business_msg(switch_response)
+            new_token = str(
+                (switch_response.json().get("data") or {}).get("accessToken")
+                or ""
+            ).strip()
+            assert new_token, "WMS 切换配送中心未返回新的 accessToken"
+            new_dc = str(
+                _wms_jwt_claims(new_token).get("dcCode") or ""
+            )
+            assert new_dc == target_dc, (
+                f"WMS 切换配送中心失败：期望 {target_dc}，实际 {new_dc}"
+            )
+            token = new_token
     logger.info("WMS 登录成功")
     return token
 

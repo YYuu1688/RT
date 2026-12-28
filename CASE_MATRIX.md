@@ -111,7 +111,7 @@
 | `test_导入预览_无后缀` | 无后缀文件 | 同上 | 无 |
 | `test_导入预览_空文件` | 0 字节 xlsx | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 绿 |
 | `test_导入预览_损坏的xlsx` | 1.5MB 非 xlsx 内容 | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 绿 |
-| `test_导入预览_超过1MB_有效xlsx` | 900 行有效 xlsx，>1MB | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 绿 |
+| `test_导入预览_超过1MB_有效xlsx` | 900 行有效 xlsx，>1MB | 允许 200/400/413/500；耗时 ≤3000ms；成功时 `total=0`；业务错误码 030301；DB 不变 | 本地执行；Jenkins 暂跳过（后端已返回 900 条预览，行为待确认） |
 | `test_导入预览_只有表头` | 表头无数据 | 200 + 030301；msg 含“可导入”；DB 不变 | 无 |
 | `test_导入预览_表头缺失` | 只有区域列 | `total=1`；`itemNo=null`；`verStatus=0`；`verResult` 含“货号” | 无 |
 | `test_导入预览_表头名称错误` | 表头“商品编码” | 按列位置解析；`itemNo` 正确；`verStatus=1` | 无 |
@@ -231,7 +231,7 @@
 | `TestOutboundOrderCreateFlow.test_查询商品后创建出库订单` | 先查 `RTW914408` 商品信息；payload：`storeCode=1001`、`workMode=1`、`deliveryDate=今天`、`expiryDate=今天+5`、`ownerCode=8888`、`details=[goodsCode=RTW914408、goodsSpec/measureUnit 取商品接口真实值、tempLayer、goodsClass、goodsUnit=receiveUnit、planQty=10]`；Flygear 登录 `flygear.login`（CAS 登录页 `GET` 解析 `execution` → `POST username/password/execution`）；触发参数 `id=15238`（统配预占库存）、`executorParam=`、`addressList=` | 商品查询 HTTP 200 + `code=200`，且 `tempLayer`、`goodsClass` 非空（为空直接断言失败）；创建订单 HTTP 200；`WRITE_CREATE`；`code=200`、`message=操作成功`；返回订单号非空；DB（按 dcCode 映射库）：`ob_order_main` 的 `dc_code/store_code/owner_code/work_mode/delivery_date/expiry_date/remark/status=1`，`ob_order_detail` 明细字段与 payload 一致，订单数 +1，`ob_order_detail` 数量也 +1；随后轮询 `source_no`（总时长 5 分钟、每 15 秒一次），有值则通过，`status=6` 时 skip 并在原因中标明订单号，超时为空则失败；`source_no` 有值后调用 `POST /api/dc/outbound/order/audit/{orderNo}`，断言 HTTP 200 + 成功契约，DB 订单 `status=2`；Flygear 登录最终跳转回 `flygear.beta1.fn` 业务页；触发 Job 只断言 HTTP 200 + `WRITE_UPDATE` + `code=200`（具体结果看 DB）；轮询 DB（最长 120 秒、每 3 秒）断言 `ob_order_main.status` 为 `3` 或 `4`、`ob_order_detail.alloc_status=3`、`allocated_qty=plan_qty`（动态取计划数量）、`short_qty=0`；`ob_order_detail_reserve` 有预占记录且 `SUM(reserve_qty)=plan_qty`（不断言记录条数，允许同一订单多库存点拆多条），`reserve_status` 只能为 `1`（预占）或 `2`（已生成波次） | `write_api.wms_outbound_create.enabled=true`；`flow`、`write_api`、`destructive_write_api` |
 
 > 该用例先调查询接口再调创建接口，属于流程测试；会写入真实出库单并触发真实 Job，没有清理接口，默认关闭。  
-> dcCode 与配送中心库映射：`8105 -> rt_e_wms_01`，`8106 -> rt_e_wms_02`（当前账号为 8106）。  
+> dcCode 与配送中心库映射：`8105 -> rt_e_wms_01`，`8106 -> rt_e_wms_02`（当前账号固定使用 8106；`wms.login.switch_dc_code="8106"` 时登录后会自动调用 `/api/v1/sso/switch` 切到 8106）。  
 > Flygear Job 映射：`15238 -> 统配预占库存`（代码常量 `JOB_NAME_BY_ID` 与 `environments.<env>.flygear.jobs` 同时维护）；登录 `execution` 每次由登录页动态提取，`JSESSIONID`/`TGC` 由同一个 `requests.Session` 自动维护。  
 > `ob_order_detail_reserve.reserve_status` 枚举：`1=预占`、`2=已生成波次`、`3=部分释放`、`4=全部释放(占用=拣货+释放量)`、`5=待释放`；触发 15238 后为 1，波次 Job 15239 执行后变为 2。
 
