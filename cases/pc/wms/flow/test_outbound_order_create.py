@@ -13,10 +13,12 @@ from fixtures.wms_db_helpers import (
     wait_outbound_order_allocated,
     wait_outbound_order_source_no,
 )
+from fixtures.wms_stock_helpers import ensure_picking_stock_sufficient
 from interface.pc.wms.outbound_order_goods_interface import (
     OutboundOrderGoodsInterface,
 )
 from interface.pc.wms.outbound_order_interface import OutboundOrderInterface
+from interface.pc.wms.stock_interface import StockInterface
 
 
 @allure.feature("WMS")
@@ -42,6 +44,15 @@ class TestOutboundOrderCreateFlow:
         flygear_stock_allocate_job,
     ) -> None:
         goods_code = "RTW914408"
+
+        # 前置条件：确保商品在分拣区库存充足；不足时调用库存调整接口增加库存
+        stock_interface = StockInterface(wms_client, project_config)
+        ensure_picking_stock_sufficient(
+            stock_interface,
+            wms_dc_db,
+            goods_code,
+            dc_code=wms_dc_code,
+        )
 
         # 先查出商品信息，用真实的规格、单位、温层构造订单明细
         goods_interface = OutboundOrderGoodsInterface(wms_client, project_config)
